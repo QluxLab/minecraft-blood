@@ -134,6 +134,10 @@ Run from the repository root. Requires `curl` and a JDK new enough for the targe
 
 `minecraft-blood` is a port of Minecraft to the Blood programming language. The decompiled 26.4 client source under `decompiled/` is the local reference for how the game works; the port itself is the Blood package at the repo root (`package.blood` + `src/`), and the decompiled tree stays local as documentation only.
 
+## Modular Design & Testing
+
+The game is split into modules so it can be tested module by module. Each module has its own tests that cover it, and module boundaries stay clean enough that a module's tests run on their own, without needing the rest of the game. Add a module's tests together with the module itself.
+
 ## Layout
 
 - `AGENTS.md`, `.gitignore`, `.gitattributes`, `flake.nix` + `flake.lock` — repo standards and the pinned Blood toolchain.
