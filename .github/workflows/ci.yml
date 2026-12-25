@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  BLOOD_VERSION: "0.0.23"
+  BLOOD_SHA256: "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"
+  BLOOD_CC: clang
+
+jobs:
+  check:
+    name: Typecheck, lint & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        run: |
+          set -euo pipefail
+          curl -sSfL -o blood.tar.gz \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          echo "${BLOOD_SHA256}  blood.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.blood/bin"
+          tar -xzf blood.tar.gz -C "$HOME/.blood/bin"
+          chmod +x "$HOME/.blood/bin/blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: blood check (typecheck, ownership, lint)
+        run: blood check
+
+      - name: blood test
+        run: blood test
