@@ -1,0 +1,42 @@
+namespace poc
+
+// Headless tests: cube math goldens plus one frame built through the real
+// window stack (no GPU or dev libs needed; see pkg/ui's headless test support).
+
+test "rot at zero angles is identity" {
+    let r = rot((1.0, 2.0, 3.0), 0.0, 0.0)
+    assert std.f32.abs(r.0 - 1.0) < 0.0001
+    assert std.f32.abs(r.1 - 2.0) < 0.0001
+    assert std.f32.abs(r.2 - 3.0) < 0.0001
+}
+
+test "rot by pi around y maps +x to -z" {
+    let pi: f32 = 3.14159265
+    let r = rot((1.0, 0.0, 0.0), pi, 0.0)
+    assert std.f32.abs(r.0 + 1.0) < 0.001
+    assert std.f32.abs(r.2) < 0.001
+}
+
+test "cube at zero angles shows only the -z face" {
+    let tris = cube_tris(0.0, 0.0, 608.0, 384.0)
+    assert tris.len() == 2
+    for t in tris {
+        assert t.depth > 0.0
+    }
+}
+
+test "tilted cube shows several faces" {
+    let tris = cube_tris(0.8, 0.42, 608.0, 384.0)
+    assert tris.len() >= 4
+    assert tris.len() <= 12
+}
+
+test "headless frame builds with the cube canvas" {
+    let sh = ui.Window.headless(ui.tokens.Theme.Dark)
+    let app = State {}
+    let w = ui.Scene.open<Msg>(64, W, H)
+    w.input_with(mut app, .Tick { now_ns: 1000000000 }, draw, on)
+    w.invalidate()
+    let kind = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+    assert !(kind is ui.engine.FrameKind.Idle)
+}
