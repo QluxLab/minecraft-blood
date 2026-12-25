@@ -136,7 +136,7 @@ Run from the repository root. Requires `curl` and a JDK new enough for the targe
 
 ## Modular Design & Testing
 
-The game is split into modules so it can be tested module by module. Each module has its own tests that cover it, and module boundaries stay clean enough that a module's tests run on their own, without needing the rest of the game. Add a module's tests together with the module itself.
+The game is split into modules so it can be tested module by module. Each module has its own tests that cover it and its own `AGENTS.md` with instructions for working on that module. Module boundaries stay clean enough that a module's tests run on their own, without needing the rest of the game. Add a module's tests together with the module itself.
 
 ## Layout
 
