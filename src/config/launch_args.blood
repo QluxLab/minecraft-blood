@@ -1,0 +1,248 @@
+namespace minecraft
+
+// Launch arguments: the option table Minecraft's Main builds with joptsimple.
+// The launcher passes `--name value` pairs (or `--name=value`); unrecognized
+// options are tolerated and leftover non-option arguments are collected so
+// bootstrap can report them. Defaults match the launcher contract: 854x480
+// window, "." game directory, "release" version type.
+
+@derive(Copy)
+pub enum GraphicsApi {
+    Default
+    OpenGL
+    Vulkan
+}
+
+// joptsimple converts with the enum constant name; the launcher passes the
+// lower-case serialized name. Both spellings are accepted.
+pub fn GraphicsApi.from_serialized(name: str) -> Option<GraphicsApi> {
+    if name == "default" || name == "DEFAULT" { .Some(.Default) }
+    else if name == "opengl" || name == "OPENGL" { .Some(.OpenGL) }
+    else if name == "vulkan" || name == "VULKAN" { .Some(.Vulkan) }
+    else { .None }
+}
+
+pub enum LaunchArgsError {
+    MissingValue { option: str }
+    BadValue { option: str, value: str }
+    MissingRequired { option: str }
+    QuickPlayConflict
+}
+
+pub struct LaunchArgs {
+    pub demo: bool,
+    pub fullscreen: bool,
+    pub disable_multiplayer: bool,
+    pub disable_chat: bool,
+    pub render_debug_labels: bool,
+    pub vulkan_validation: bool,
+    pub offline_developer_mode: bool,
+    pub width: u64,
+    pub height: u64,
+    pub fullscreen_width: Option<u64>,
+    pub fullscreen_height: Option<u64>,
+    pub game_dir: str,
+    pub assets_dir: Option<str>,
+    pub resource_pack_dir: Option<str>,
+    pub asset_index: Option<str>,
+    pub username: str,
+    pub uuid: Option<str>,
+    pub xuid: str,
+    pub client_id: str,
+    pub access_token: Option<str>,
+    pub version: Option<str>,
+    pub version_type: str,
+    pub graphics_backend: Option<GraphicsApi>,
+    pub proxy_host: Option<str>,
+    pub proxy_port: u64,
+    pub proxy_user: Option<str>,
+    pub proxy_pass: Option<str>,
+    // Outer option: the flag was given. Inner option: a value followed it.
+    // quickPlaySingleplayer takes an optional argument (joptsimple
+    // withOptionalArg), so "given without value" is .Some(.None).
+    pub quick_play_path: Option<str>,
+    pub quick_play_singleplayer: Option<Option<str>>,
+    pub quick_play_multiplayer: Option<str>,
+    pub quick_play_realms: Option<str>,
+    pub leftover: Vec<str>,
+}
+
+@derive(Copy)
+pub enum OptionKind {
+    Flag
+    RequiredValue
+    OptionalValue
+    // Not in the table: tolerated (allowsUnrecognizedOptions), consumes no
+    // value; a following token lands in leftover like joptsimple nonOptions.
+    Unknown
+}
+
+// The full option table, including flags this port does not consume yet
+// (checkGlErrors, jfrProfile, tracy, tracyNoImages: recognized and dropped
+// until the renderer and profiling land).
+priv fn option_kind(name: str) -> OptionKind {
+    if name == "demo" || name == "fullscreen" || name == "disableMultiplayer" || name == "disableChat" || name == "renderDebugLabels" || name == "vulkanValidation" || name == "offlineDeveloperMode" || name == "checkGlErrors" || name == "jfrProfile" || name == "tracy" || name == "tracyNoImages" {
+        return .Flag
+    }
+    if name == "quickPlaySingleplayer" || name == "xuid" || name == "clientId" {
+        return .OptionalValue
+    }
+    if name == "graphicsBackend" || name == "quickPlayPath" || name == "quickPlayMultiplayer" || name == "quickPlayRealms" || name == "gameDir" || name == "assetsDir" || name == "resourcePackDir" || name == "proxyHost" || name == "proxyPort" || name == "proxyUser" || name == "proxyPass" || name == "username" || name == "uuid" || name == "accessToken" || name == "version" || name == "width" || name == "height" || name == "fullscreenWidth" || name == "fullscreenHeight" || name == "assetIndex" || name == "versionType" {
+        return .RequiredValue
+    }
+    .Unknown
+}
+
+pub fn parse_launch_args(args: [str], now_ms: u64) -> LaunchArgs fails { LaunchArgsError } {
+    let values = std.Map.new<str, str>()
+    let optional_given = std.Set.new<str>()
+    let leftover: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if !arg.starts_with("--") {
+            leftover.push(arg.clone())
+            i += 1
+            continue
+        }
+        let has_eq = arg.contains("=")
+        let eq = arg.find("=") ?? arg.len()
+        let name = if has_eq { arg[2..eq] } else { arg[2..arg.len()] }
+        match option_kind(name) {
+            .Flag => {
+                if has_eq {
+                    fail LaunchArgsError.BadValue { option: name.clone(), value: arg[eq + 1..arg.len()].clone() }
+                }
+                values.insert(name.clone(), "")
+                i += 1
+            }
+            .RequiredValue => {
+                let v = if has_eq {
+                    arg[eq + 1..arg.len()].clone()
+                } else {
+                    if i + 1 >= args.len() {
+                        fail LaunchArgsError.MissingValue { option: name.clone() }
+                    }
+                    args[i + 1].clone()
+                }
+                values.insert(name.clone(), v)
+                i = if has_eq { i + 1 } else { i + 2 }
+            }
+            .OptionalValue => {
+                optional_given.insert(name.clone())
+                if has_eq {
+                    values.insert(name.clone(), arg[eq + 1..arg.len()].clone())
+                    i += 1
+                } else if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                    values.insert(name.clone(), args[i + 1].clone())
+                    i += 2
+                } else {
+                    i += 1
+                }
+            }
+            .Unknown => {
+                i += 1
+            }
+        }
+    }
+
+    // joptsimple .required() options: the launcher always passes them.
+    let access_token: Option<str> = match values.lookup("accessToken") {
+        .Some(v) => .Some(v),
+        .None => fail LaunchArgsError.MissingRequired { option: "accessToken" },
+    }
+    let version: Option<str> = match values.lookup("version") {
+        .Some(v) => .Some(v),
+        .None => fail LaunchArgsError.MissingRequired { option: "version" },
+    }
+
+    // More than one quick play option: the launcher contract rejects it.
+    let quick_play_given: u64 = (if optional_given.contains("quickPlaySingleplayer") { 1 } else { 0 })
+        + (if values.contains("quickPlayMultiplayer") { 1 } else { 0 })
+        + (if values.contains("quickPlayRealms") { 1 } else { 0 })
+    if quick_play_given > 1 {
+        fail LaunchArgsError.QuickPlayConflict
+    }
+
+    let username = match values.lookup("username") {
+        .Some(u) => u,
+        .None => {
+            let s = "Player"
+            std.text.push_i64(mut s, (now_ms % 1000).to_i64())
+            s
+        },
+    }
+    let graphics_backend: Option<GraphicsApi> = match values.lookup("graphicsBackend") {
+        .Some(v) => match GraphicsApi.from_serialized(v) {
+            .Some(api) => .Some(api),
+            .None => fail LaunchArgsError.BadValue { option: "graphicsBackend", value: v },
+        },
+        .None => .None,
+    }
+
+    LaunchArgs {
+        demo: values.contains("demo"),
+        fullscreen: values.contains("fullscreen"),
+        disable_multiplayer: values.contains("disableMultiplayer"),
+        disable_chat: values.contains("disableChat"),
+        render_debug_labels: values.contains("renderDebugLabels"),
+        vulkan_validation: values.contains("vulkanValidation"),
+        offline_developer_mode: values.contains("offlineDeveloperMode"),
+        width: optional_u64(values, "width", 854)?,
+        height: optional_u64(values, "height", 480)?,
+        fullscreen_width: optional_u64_opt(values, "fullscreenWidth")?,
+        fullscreen_height: optional_u64_opt(values, "fullscreenHeight")?,
+        game_dir: values.lookup("gameDir") ?? ".",
+        assets_dir: values.lookup("assetsDir"),
+        resource_pack_dir: values.lookup("resourcePackDir"),
+        asset_index: values.lookup("assetIndex"),
+        username,
+        uuid: values.lookup("uuid"),
+        xuid: values.lookup("xuid") ?? "",
+        client_id: values.lookup("clientId") ?? "",
+        access_token,
+        version,
+        version_type: values.lookup("versionType") ?? "release",
+        graphics_backend,
+        proxy_host: values.lookup("proxyHost"),
+        proxy_port: optional_u64(values, "proxyPort", 8080)?,
+        proxy_user: values.lookup("proxyUser"),
+        proxy_pass: values.lookup("proxyPass"),
+        quick_play_path: values.lookup("quickPlayPath"),
+        quick_play_singleplayer: if optional_given.contains("quickPlaySingleplayer") {
+            .Some(values.lookup("quickPlaySingleplayer"))
+        } else {
+            .None
+        },
+        quick_play_multiplayer: values.lookup("quickPlayMultiplayer"),
+        quick_play_realms: values.lookup("quickPlayRealms"),
+        leftover,
+    }
+}
+
+// Integer option with a default; a present but unparsable value is an error
+// (joptsimple fails the whole parse). Widths and ports are unsigned here:
+// negative values are rejected instead of crashing later in the window code.
+priv fn optional_u64(values: std.Map<str, str>, name: str, fallback: u64) -> u64 fails { LaunchArgsError } {
+    match values.lookup(name) {
+        .Some(v) => match parse_u64_or_none(v) {
+            .Some(n) => n,
+            .None => fail LaunchArgsError.BadValue { option: name.clone(), value: v },
+        },
+        .None => fallback,
+    }
+}
+
+priv fn optional_u64_opt(values: std.Map<str, str>, name: str) -> Option<u64> fails { LaunchArgsError } {
+    match values.lookup(name) {
+        .Some(v) => match parse_u64_or_none(v) {
+            .Some(n) => .Some(n),
+            .None => fail LaunchArgsError.BadValue { option: name.clone(), value: v },
+        },
+        .None => .None,
+    }
+}
+
+priv fn parse_u64_or_none(v: str) -> Option<u64> {
+    try { let n = std.num.parse_u64(v)?; .Some(n) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+}

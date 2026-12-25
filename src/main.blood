@@ -1,16 +1,108 @@
 namespace minecraft
 
-// Toolchain smoke test: the `blood new` shape (greet + main + test).
-// The port grows from here; decompiled/ is the reference for behavior.
+// Game bootstrap: the port of Minecraft's Main.main. Parses launch arguments
+// into a GameConfig, opens the game window and drives the client main loop
+// one run_tick per presented frame until the window closes. The world,
+// renderer and GUI are not ported yet; the loop schedules their future work
+// (see mainloop/).
 
-pub fn greet(name: str) -> str {
-    "hello, $name\n"
+pub const TITLE: str = "minecraft-blood"
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Quit
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet("minecraft"))?
+@derive(Copy)
+pub struct BootstrapState {}
+
+priv fn draw(_s: BootstrapState, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box {}) { v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
+    }
 }
 
-test "greets" {
-    assert greet("blood") == "hello, blood\n"
+priv fn on(mut _s: BootstrapState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Quit => cmds.quit()
+    }
+    cmds
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { ui.WindowHost } {
+        run()
+    }
+}
+
+pub fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    let now_ms: u64 = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    // Parse failures mirror the launcher's exit-on-bad-arguments path.
+    let parsed = match try parse_launch_args(args, now_ms) {
+        .Ok(a) => a,
+        .Err(e) => {
+            report_launch_error(e)
+            return 5
+        },
+    }
+    if !parsed.leftover.is_empty() {
+        let joined = std.text.join(parsed.leftover, " ")
+        std.sys.Stdio.eprintln("ignored arguments: $joined")
+    }
+    let config = GameConfig.from_launch_args(parsed)
+
+    // Seam: upstream boots the shared registries, the client bootstrap and
+    // data fixing here (Bootstrap.bootStrap, ClientBootstrap.bootstrap,
+    // DataFixers) before constructing the client; those modules are not
+    // ported yet, and this is their insertion point.
+
+    // Engine warm-up events (the pattern proven by the PoC cube window).
+    if ui.Window.headless(ui.tokens.Theme.Dark).post_event(ui.engine.EV_TICK, 0u32, 0, 0) || ui.WindowHost.post_event(0u64, 1u64, 0u64, -16, -16) != 0u64 {
+        return 5
+    }
+    let width = config.display.width.to_f32()
+    let height = config.display.height.to_f32()
+    let sh = ui.Window.open(width, height, TITLE, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("failed to open the game window")
+        return 2
+    }
+    let w = ui.Scene.open<Msg>(64, width, height)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText { advance: 8.5 }
+    let state = BootstrapState {}
+    let client = ClientLoop.new(std.sys.Clock.now(), 0)
+
+    // One iteration per presented frame: poll the window, run the game-time
+    // step, then build and present the frame. Closing the window or pressing
+    // Escape ends the loop; the client stops with it.
+    let open = true
+    while open && client.is_running() {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+            sh.poll_inputs_with(12, mut into, mut w, mut state, text, draw, on)
+        }
+        if open {
+            client.run_tick(std.sys.Clock.now(), true)
+            w.input_with(mut state, .Tick { now_ns: std.sys.Clock.now() }, draw, on)
+            w.invalidate()
+            let kind = w.step_with(state, mut sh, text, draw)
+            if !(kind is ui.engine.FrameKind.Idle) {
+                let _ = sh.present(mut w, kind, w.wants_frame())
+            }
+        }
+    }
+    client.stop()
+    sh.close()
+    0
+}
+
+priv fn report_launch_error(e: LaunchArgsError) needs { std.sys.Stdio } {
+    match e {
+        LaunchArgsError.MissingValue { option } => std.sys.Stdio.eprintln("option --$option requires a value"),
+        LaunchArgsError.BadValue { option, value } => std.sys.Stdio.eprintln("option --$option has bad value '$value'"),
+        LaunchArgsError.MissingRequired { option } => std.sys.Stdio.eprintln("missing required option --$option"),
+        LaunchArgsError.QuickPlayConflict => std.sys.Stdio.eprintln("only one quick play option can be specified"),
+    }
 }

@@ -1,0 +1,37 @@
+namespace minecraft
+
+// Frame pacing: the past-deadline path is deterministic under the virtual
+// test clock; real sleeping is covered by one native-clock test.
+
+test "no pacing for a zero limit" {
+    provide { std.sys.Clock.Test } {
+        let l = FramerateLimiter.new(0)
+        l.limit_display_fps(0)
+        // The clock did not move: nothing was slept.
+        assert std.sys.Clock.now() == 0
+    }
+}
+
+test "past deadline returns without sleeping" {
+    provide { std.sys.Clock.Test } {
+        let l = FramerateLimiter.new(0)
+        // Virtual time jumps far past the 100 ms frame period.
+        std.sys.Clock.Test.advance(std.time.millis(500))
+        l.limit_display_fps(10)
+        assert std.sys.Clock.now() == 500_000_000
+    }
+}
+
+test "sleeps up to the frame deadline" {
+    // Native clock: a 10 fps limit paces one frame in ~100 ms. The virtual
+    // test clock never advances while the limiter spin-waits its tail, so
+    // this runs against the real clock.
+    provide { std.sys.Clock.Live } {
+        let start = std.sys.Clock.now()
+        let l = FramerateLimiter.new(start)
+        l.limit_display_fps(10)
+        let elapsed = std.sys.Clock.now() - start
+        assert elapsed >= 90_000_000
+        assert elapsed < 500_000_000
+    }
+}

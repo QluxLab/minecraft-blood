@@ -1,0 +1,54 @@
+namespace minecraft
+
+// Bootstrap smoke tests: the argument-to-config pipeline and one headless
+// frame through the real window stack plus a loop tick (no GPU needed).
+
+test "bootstrap builds config from launcher args" {
+    let args = ["--accessToken", "tok", "--version", "26.4", "--width", "1280", "--height", "720", "--gameDir", "/games/mc"]
+    let parsed = parse_launch_args(args, 0)?
+    let config = GameConfig.from_launch_args(parsed)
+    assert config.display.width == 1280
+    assert config.display.height == 720
+    assert config.folders.game_dir == "/games/mc"
+    assert config.folders.asset_dir == "/games/mc/assets"
+    assert config.folders.resource_pack_dir == "/games/mc/resourcepacks"
+    assert config.game.launch_version == "26.4"
+    assert config.user.user.access_token == "tok"
+    assert config.user.user.name == "Player0"
+    assert config.user.proxy is ProxyConfig.NoProxy
+    assert config.quick_play.variant is QuickPlayVariant.Disabled
+    assert !QuickPlayVariant.is_enabled(config.quick_play.variant)
+}
+
+test "bootstrap rejects bad launch arguments" {
+    let r = try parse_launch_args(["--version", "26.4"], 0)
+    assert r.is_err()
+}
+
+test "quick play variants enable correctly" {
+    let sp = QuickPlayVariant.SinglePlayer { world_id: .Some("world") }
+    assert QuickPlayVariant.is_enabled(sp)
+    let mp_blank = QuickPlayVariant.Multiplayer { server_address: "  " }
+    assert !QuickPlayVariant.is_enabled(mp_blank)
+    let mp = QuickPlayVariant.Multiplayer { server_address: "mc.example.com" }
+    assert QuickPlayVariant.is_enabled(mp)
+    let realms = QuickPlayVariant.Realms { realm_id: "r1" }
+    assert QuickPlayVariant.is_enabled(realms)
+}
+
+test "headless frame with the client loop" {
+    provide { std.sys.Clock.Test } {
+        let sh = ui.Window.headless(ui.tokens.Theme.Dark)
+        let w = ui.Scene.open<Msg>(64, 854.0, 480.0)
+        let state = BootstrapState {}
+        let client = ClientLoop.new(0, 0)
+        w.input_with(mut state, .Tick { now_ns: 0 }, draw, on)
+        w.invalidate()
+        let kind = w.step_with(state, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        assert !(kind is ui.engine.FrameKind.Idle)
+        // One 50 ms frame steps the loop exactly one game tick.
+        client.run_tick(50_000_000, true)
+        assert client.ticks_run() == 1
+        assert client.frames_run() == 1
+    }
+}

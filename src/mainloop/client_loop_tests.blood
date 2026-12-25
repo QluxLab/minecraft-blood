@@ -1,0 +1,48 @@
+namespace minecraft
+
+// Loop scheduling under the virtual clock: tick draining, the per-frame
+// cap, and the stop flag. A non-zero framerate limit would spin-wait a tail
+// the virtual clock never expires, so these frames run unpaced.
+
+test "frames drain game time into ticks" {
+    provide { std.sys.Clock.Test } {
+        let client = ClientLoop.new(0, 0)
+        assert client.is_running()
+        client.run_tick(50_000_000, true)
+        assert client.ticks_run() == 1
+        assert client.frames_run() == 1
+        client.run_tick(170_000_000, true)
+        // 120 ms elapsed: 2 ticks (100 ms) plus residual carried over.
+        assert client.ticks_run() == 3
+        assert client.frames_run() == 2
+    }
+}
+
+test "at most ten ticks per frame" {
+    provide { std.sys.Clock.Test } {
+        let client = ClientLoop.new(0, 0)
+        // 600 ms of game time is 12 ticks; the frame runs 10 and drops 2.
+        client.run_tick(600_000_000, true)
+        assert client.ticks_run() == 10
+    }
+}
+
+test "rendering without advancing game time" {
+    provide { std.sys.Clock.Test } {
+        let client = ClientLoop.new(0, 0)
+        client.run_tick(600_000_000, false)
+        assert client.ticks_run() == 0
+        assert client.frames_run() == 1
+        // Game time still moves on: the next real frame catches up.
+        client.run_tick(600_000_000, true)
+        assert client.ticks_run() == 10
+    }
+}
+
+test "stop ends the loop" {
+    provide { std.sys.Clock.Test } {
+        let client = ClientLoop.new(0, 0)
+        client.stop()
+        assert !client.is_running()
+    }
+}

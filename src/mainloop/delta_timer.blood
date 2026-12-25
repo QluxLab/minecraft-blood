@@ -1,0 +1,103 @@
+namespace minecraft
+
+// Fixed-timestep game-time accumulator: the port of Minecraft's
+// DeltaTracker.Timer. At 20 ticks per second one tick covers 50 ms of game
+// time; each frame drains the whole-tick residual, so a slow frame catches up
+// with several ticks instead of drifting. Pause saves and restores the
+// residual so a paused game does not bank catch-up ticks.
+//
+// The tick-rate adjustment hook (getTickTargetMillis, driven by the level's
+// TickRateManager) is not ported yet; ms per tick stays fixed at construction.
+
+@derive(Copy)
+pub struct DeltaTimer {
+    priv ms_per_tick: f32,
+    priv last_ms: u64,
+    priv last_ui_ms: u64,
+    priv delta_ticks: f32,
+    priv delta_tick_residual: f32,
+    priv realtime_delta_ticks: f32,
+    priv paused_delta_tick_residual: f32,
+    priv paused: bool,
+    priv frozen: bool,
+}
+
+pub fn DeltaTimer.new(ticks_per_second: f32, current_ms: u64) -> DeltaTimer {
+    DeltaTimer {
+        ms_per_tick: 1000.0 / ticks_per_second,
+        last_ms: current_ms,
+        last_ui_ms: current_ms,
+        delta_ticks: 0.0,
+        delta_tick_residual: 0.0,
+        realtime_delta_ticks: 0.0,
+        paused_delta_tick_residual: 0.0,
+        paused: false,
+        frozen: false,
+    }
+}
+
+// Whole ticks that fit in the game time elapsed since the last call.
+// The clock is monotonic; time moving backwards counts as no time.
+pub fn DeltaTimer.advance_game_time(mut t: DeltaTimer, current_ms: u64) -> u64 {
+    if current_ms < t.last_ms {
+        return 0
+    }
+    t.delta_ticks = (current_ms - t.last_ms).to_f32() / t.ms_per_tick
+    t.last_ms = current_ms
+    t.delta_tick_residual = t.delta_tick_residual + t.delta_ticks
+    let ticks = t.delta_tick_residual.to_u64()
+    t.delta_tick_residual = t.delta_tick_residual - ticks.to_f32()
+    ticks
+}
+
+// Real (UI) time delta in ticks, no accumulation; used by the render side.
+// Same monotonic assumption as advance_game_time: time moving backwards
+// counts as no time.
+pub fn DeltaTimer.advance_real_time(mut t: DeltaTimer, current_ms: u64) {
+    if current_ms < t.last_ui_ms {
+        return
+    }
+    t.realtime_delta_ticks = (current_ms - t.last_ui_ms).to_f32() / t.ms_per_tick
+    t.last_ui_ms = current_ms
+}
+
+pub fn DeltaTimer.update_pause_state(mut t: DeltaTimer, pause_state: bool) {
+    if pause_state {
+        if !t.paused {
+            t.paused_delta_tick_residual = t.delta_tick_residual
+        }
+        t.paused = true
+    } else {
+        if t.paused {
+            t.delta_tick_residual = t.paused_delta_tick_residual
+        }
+        t.paused = false
+    }
+}
+
+pub fn DeltaTimer.update_frozen_state(mut t: DeltaTimer, frozen: bool) {
+    t.frozen = frozen
+}
+
+pub fn DeltaTimer.game_time_delta_ticks(t: DeltaTimer) -> f32 {
+    t.delta_ticks
+}
+
+pub fn DeltaTimer.game_time_delta_partial_tick(t: DeltaTimer, ignore_frozen_game: bool) -> f32 {
+    if !ignore_frozen_game && t.frozen {
+        return 1.0
+    }
+    if t.paused {
+        return t.paused_delta_tick_residual
+    }
+    t.delta_tick_residual
+}
+
+// A UI frame longer than 7 ticks is treated as half a tick: animation does
+// not jump after a stall.
+pub fn DeltaTimer.realtime_delta_ticks(t: DeltaTimer) -> f32 {
+    if t.realtime_delta_ticks > 7.0 {
+        return 0.5
+    }
+    t.realtime_delta_ticks
+}

@@ -2,7 +2,7 @@
 work/
 
 # Decompiled Minecraft source - Mojang derivative work, never commit or redistribute
-decompiled/
+decompiled
 
 # Planning documents stay local (see AGENTS.md Boundaries)
 plans/
