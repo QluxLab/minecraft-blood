@@ -51,6 +51,18 @@ The following items stay out of the repository entirely:
 3. Update documentation and comments when changing behavior.
 4. Do not modify dependency versions or add new dependencies without explicit direction.
 
+## PoC field testing
+
+Field-test solutions in `PoC/` before injecting them into the main codebase (`package.blood` + `src/`). Each experiment under `PoC/` is its own Blood package (see `PoC/README.md`), so an unproven idea never touches the port directly.
+
+Inside `PoC/`:
+
+- Vibecoding is fully allowed — fast, rough, throwaway code is the point.
+- Requirements are not strict: the Conventions above (tests, style matching, documentation) are relaxed here.
+- Code may be disposable; do not polish it into a reusable shape.
+
+Only after a solution is proven in `PoC/` does it move into the main codebase, where the normal rules (tests, lint, conventions) apply again.
+
 ## PR & Issue Communication
 
 Public comments and PR descriptions are for reviewers, not for narration.
@@ -128,6 +140,7 @@ Run from the repository root. Requires `curl` and a JDK new enough for the targe
 - `package.blood`, `src/*.blood` — the Blood package (entry `minecraft.main`); build cache stays out of git (global `~/.cache/blood` since v0.0.23; `.blood/` ignored in case).
 - `decompiled/` — Vineflower output. Gitignored. Never commit.
 - `work/` — downloads and tooling: `client.jar`, extracted `classes/`, the Vineflower jar, `vf.log`. Gitignored; fully reproducible with the commands above.
+- `PoC/` — field-test experiments, each its own Blood package; solutions are proven here before being injected into the main codebase.
 
 ## Legal Boundaries
 
