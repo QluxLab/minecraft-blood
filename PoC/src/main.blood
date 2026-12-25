@@ -1,0 +1,187 @@
+namespace poc
+
+// PoC: native window + 3D cube through pkg/ui (wgpu-native, Vulkan backend on Linux).
+// No args: interactive window until closed. Modes:
+//   --frames N     present N frames then quit (live window)
+//   --dump F.bmp   offscreen headless render, write the final frame as 32-bit BMP
+// Run via `blood run -- --frames 240` from the PoC directory.
+
+pub const W: f32 = 640.0
+pub const H: f32 = 480.0
+
+/// Fixed pitch, negative so the grass-green top face reads as 3D.
+pub const TILT: f32 = -0.42
+/// One full turn, in ns: ~6.3 s per rotation.
+pub const PERIOD_NS: u64 = 6300000000
+/// 2*pi, for turning the cycle phase into radians.
+pub const TAU: f32 = 6.2831853
+
+@derive(Eq, Show, Copy)
+pub enum Msg {
+    Quit
+}
+
+pub struct State {}
+
+priv fn draw(_s: State, mut v: ui.View<Msg>) {
+    let cw = W - 32.0
+    let ch = H - 96.0
+    v.col("root", ui.Box { style: v.style(ui.Style { pad: ui.Insets.all(16.0) }), gap: 10.0 }) { v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
+        v.text("title", "minecraft-blood PoC - cube via pkg/ui (Vulkan)", ui.StyleId.none())
+        v.canvas("cube", ui.Size { w: cw, h: ch }) { mut c, t =>
+            let ay = ui.Time.cycle_ns(t, PERIOD_NS) * TAU
+            let tris = cube_tris(ay, TILT, cw, ch)
+            for tri in tris {
+                c.tri_solid(tri.a, tri.b, tri.c, tri.ink, 0)
+            }
+        }
+    }
+}
+
+priv fn on(mut _s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Quit => cmds.quit()
+    }
+    cmds
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    provide { ui.WindowHost } {
+        run()?
+    }
+}
+
+pub fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let frames: u64 = 0
+    let dump: str = ""
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--frames" {
+            if i + 1 < args.len() {
+                frames = std.num.parse_u64(args[i + 1]) ?? 0
+            }
+            i += 2
+        } else if a == "--dump" {
+            if i + 1 < args.len() {
+                dump = args[i + 1].clone()
+            }
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    let headless = dump.len() > 0
+    if headless && frames == 0 {
+        frames = 30
+    }
+    if ui.Window.headless(ui.tokens.Theme.Dark).post_event(ui.engine.EV_TICK, 0u32, 0, 0) || ui.WindowHost.post_event(0u64, 1u64, 0u64, -16, -16) != 0u64 {
+        return 5
+    }
+    let surf = if headless { ui.SurfaceMode.Headless {} } else { ui.SurfaceMode.Standard {} }
+    let sh = ui.Window.open(W, H, "minecraft-blood PoC - cube", ui.tokens.Theme.Dark, surf)
+    if !sh.is_open() {
+        return 2
+    }
+    let app = State {}
+    let w = ui.Scene.open<Msg>(64, W, H)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText { advance: 8.5 }
+
+    w.input_with(mut app, .Tick { now_ns: std.perf.now_ns() }, draw, on)
+    w.invalidate()
+    let init_kind = w.step_with(app, mut sh, text, draw)
+    if !(init_kind is ui.engine.FrameKind.Idle) {
+        if headless {
+            let _ = sh.present_offscreen(mut w, init_kind, w.wants_frame())
+        } else {
+            let _ = sh.present(mut w, init_kind, w.wants_frame())
+        }
+    }
+
+    let shown: u64 = 0
+    let open = true
+    while open && (frames == 0 || shown < frames) {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+            sh.poll_inputs_with(12, mut into, mut w, mut app, text, draw, on)
+        }
+        if open {
+            w.input_with(mut app, .Tick { now_ns: std.perf.now_ns() }, draw, on)
+            w.invalidate()
+            let kind = w.step_with(app, mut sh, text, draw)
+            if !(kind is ui.engine.FrameKind.Idle) {
+                if headless {
+                    let _ = sh.present_offscreen(mut w, kind, w.wants_frame())
+                } else {
+                    let _ = sh.present(mut w, kind, w.wants_frame())
+                }
+            }
+            shown += 1
+        }
+    }
+
+    let code: u8 = 0
+    if headless {
+        code = dump_bmp(sh, dump)?
+    }
+    sh.close()
+    code
+}
+
+/// Read the headless surface back as BGRA and write a bottom-up 32-bit BMP.
+priv fn dump_bmp(sh: ui.Window, path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let sz = sh.pixel_size()
+    if sz.is_empty() {
+        std.sys.Stdio.eprintln("dump: headless surface reports no pixel size")
+        return 7
+    }
+    let total = sz.byte_len()
+    let bgra: buf<u8> = std.buf.filled<u8>(total, 0)
+    let got = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut bgra, 0, total)
+        sh.read_pixels(mut dst)
+    }
+    if got != total {
+        std.sys.Stdio.eprintln("dump: pixel readback incomplete")
+        return 8
+    }
+    let pw = sz.w.to_u64()
+    let ph = sz.h.to_u64()
+    let bmp = std.bytes.Bytes.new()
+    let file_size = (54 + total).to_u32()
+    bmp.push_byte(0x42)
+    bmp.push_byte(0x4D)
+    bmp.push_u32_le(file_size)
+    bmp.push_u32_le(0)
+    bmp.push_u32_le(54)
+    bmp.push_u32_le(40)
+    bmp.push_u32_le(sz.w)
+    bmp.push_u32_le(sz.h)
+    bmp.push_u16_le(1)
+    bmp.push_u16_le(32)
+    bmp.push_u32_le(0)
+    bmp.push_u32_le(total.to_u32())
+    bmp.push_u32_le(0)
+    bmp.push_u32_le(0)
+    bmp.push_u32_le(0)
+    bmp.push_u32_le(0)
+    let y = ph
+    while y > 0 {
+        y -= 1
+        let x: u64 = 0
+        while x < pw {
+            let off = (y * pw + x) * 4
+            bmp.push_byte(bgra.get(off))
+            bmp.push_byte(bgra.get(off + 1))
+            bmp.push_byte(bgra.get(off + 2))
+            bmp.push_byte(bgra.get(off + 3))
+            x += 1
+        }
+    }
+    let bytes = std.bytes.Bytes.into_vec(move bmp)
+    std.sys.Fs.write(path, bytes)?
+    0
+}
