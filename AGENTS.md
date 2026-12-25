@@ -68,7 +68,17 @@ Violation of the communication policy is a defect — a comment that needs clean
 
 ## Project Commands
 
-There is no mod build system yet — the repo currently holds agent instructions and ignore rules only; the mod source will be added as it is written, and its build/test commands belong in this section once introduced. The game itself is never committed (see Legal Boundaries below).
+The repo is a Blood package (`package.blood` + `.blood` files under `src/`). The Blood toolchain is pinned in `flake.nix` to the official v0.0.23 linux-x86_64 release archive, verified by hash; `flake.lock` pins nixpkgs. Bump versions deliberately — Blood is pre-alpha and releases drop backward compatibility (each release ships an `api-diff.txt`).
+
+```sh
+nix develop              # dev shell: pinned blood + clang/lld/git
+blood test               # inner loop after edits; rechecks only what changed
+blood check              # typecheck & ownership (finish gate, with blood lint)
+blood run                # build and run the entry (minecraft.main)
+blood guide              # syntax and laws; `blood guide std` for stdlib signatures
+```
+
+The game itself is never committed (see Legal Boundaries below).
 
 ### Decompiling the Minecraft client
 
@@ -110,11 +120,12 @@ Run from the repository root. Requires `curl` and a JDK new enough for the targe
 
 ## Project Overview
 
-`minecraft-blood` is a Minecraft mod project. The decompiled 26.4 client source under `decompiled/` is the local reference for how the game works; mod code compiles against `work/client.jar` (which bundles its dependencies: guava, fastutil, brigadier, blaze3d, joml, log4j, and others), and the decompiled tree stays local as documentation only.
+`minecraft-blood` is a port of Minecraft to the Blood programming language. The decompiled 26.4 client source under `decompiled/` is the local reference for how the game works; the port itself is the Blood package at the repo root (`package.blood` + `src/`), and the decompiled tree stays local as documentation only.
 
 ## Layout
 
-- `AGENTS.md`, `.gitignore` — the only tracked files so far.
+- `AGENTS.md`, `.gitignore`, `.gitattributes`, `flake.nix` + `flake.lock` — repo standards and the pinned Blood toolchain.
+- `package.blood`, `src/*.blood` — the Blood package (entry `minecraft.main`); build cache stays out of git (global `~/.cache/blood` since v0.0.23; `.blood/` ignored in case).
 - `decompiled/` — Vineflower output. Gitignored. Never commit.
 - `work/` — downloads and tooling: `client.jar`, extracted `classes/`, the Vineflower jar, `vf.log`. Gitignored; fully reproducible with the commands above.
 
