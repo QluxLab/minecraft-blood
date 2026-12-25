@@ -21,3 +21,14 @@ out/
 
 # OS
 .DS_Store
+
+# Blood toolchain store, build artifacts, and the compiled binary
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/minecraft
