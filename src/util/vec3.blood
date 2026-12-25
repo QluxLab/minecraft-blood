@@ -1,0 +1,229 @@
+namespace minecraft.util
+
+// Port of net.minecraft.world.phys.Vec3 (double 3D vector).
+// Java overloads get explicit names; the mapping is documented in AGENTS.md.
+// Methods depending on Direction/Direction.Axis (align, get, with, relative) and
+// the datafixer CODEC are not ported yet; see AGENTS.md.
+
+@derive(Copy, Eq)
+pub struct Vec3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+pub const Vec3.ZERO: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+pub const Vec3.X_AXIS: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+pub const Vec3.Y_AXIS: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const Vec3.Z_AXIS: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+
+pub fn Vec3.new(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x, y, z } }
+
+pub fn Vec3.new_from_vec3i(pos: Vec3i) -> Vec3 { Vec3 { x: pos.x.to_f64(), y: pos.y.to_f64(), z: pos.z.to_f64() } }
+
+pub fn Vec3.at_lower_corner_of(pos: Vec3i) -> Vec3 { Vec3.new_from_vec3i(pos) }
+
+pub fn Vec3.at_lower_corner_with_offset(pos: Vec3i, x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3 { x: pos.x.to_f64() + x, y: pos.y.to_f64() + y, z: pos.z.to_f64() + z }
+}
+
+pub fn Vec3.at_center_of(pos: Vec3i) -> Vec3 { Vec3.at_lower_corner_with_offset(pos, 0.5, 0.5, 0.5) }
+
+pub fn Vec3.at_center_of_with_y(pos: Vec3i, y: f64) -> Vec3 {
+    Vec3 { x: pos.x.to_f64() + 0.5, y, z: pos.z.to_f64() + 0.5 }
+}
+
+pub fn Vec3.at_bottom_center_of(pos: Vec3i) -> Vec3 { Vec3.at_lower_corner_with_offset(pos, 0.5, 0.0, 0.5) }
+
+pub fn Vec3.up_from_bottom_center_of(pos: Vec3i, y_offset: f64) -> Vec3 {
+    Vec3.at_lower_corner_with_offset(pos, 0.5, y_offset, 0.5)
+}
+
+pub fn Vec3.vector_to(v: Vec3, vec: Vec3) -> Vec3 { Vec3 { x: vec.x - v.x, y: vec.y - v.y, z: vec.z - v.z } }
+
+pub fn Vec3.normalize(v: Vec3) -> Vec3 {
+    let dist = std.f64.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+    // The reference compares against the FLOAT constant 1.0E-5F widened to double.
+    if dist < Mth.EPSILON.to_f64() { Vec3.ZERO } else { Vec3 { x: v.x / dist, y: v.y / dist, z: v.z / dist } }
+}
+
+pub fn Vec3.dot(v: Vec3, vec: Vec3) -> f64 { v.x * vec.x + v.y * vec.y + v.z * vec.z }
+
+pub fn Vec3.cross(v: Vec3, vec: Vec3) -> Vec3 {
+    Vec3 {
+        x: v.y * vec.z - v.z * vec.y,
+        y: v.z * vec.x - v.x * vec.z,
+        z: v.x * vec.y - v.y * vec.x,
+    }
+}
+
+pub fn Vec3.subtract(v: Vec3, vec: Vec3) -> Vec3 { Vec3.subtract_xyz(v, vec.x, vec.y, vec.z) }
+pub fn Vec3.subtract_uniform(v: Vec3, value: f64) -> Vec3 { Vec3.subtract_xyz(v, value, value, value) }
+pub fn Vec3.subtract_xyz(v: Vec3, x: f64, y: f64, z: f64) -> Vec3 { Vec3.add_xyz(v, -x, -y, -z) }
+
+pub fn Vec3.add(v: Vec3, vec: Vec3) -> Vec3 { Vec3.add_xyz(v, vec.x, vec.y, vec.z) }
+pub fn Vec3.add_uniform(v: Vec3, value: f64) -> Vec3 { Vec3.add_xyz(v, value, value, value) }
+pub fn Vec3.add_xyz(v: Vec3, x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x: v.x + x, y: v.y + y, z: v.z + z } }
+
+pub fn Vec3.closer_than(v: Vec3, pos: Vec3, distance: f64) -> bool {
+    v.distance_to_sqr_vec(pos) < distance * distance
+}
+
+// The reference's second closerThan: horizontal reach AND vertical reach.
+pub fn Vec3.closer_than_split(v: Vec3, vec: Vec3, distance_xz: f64, distance_y: f64) -> bool {
+    let dx = vec.x - v.x
+    let dy = vec.y - v.y
+    let dz = vec.z - v.z
+    Mth.length_squared_2d_f64(dx, dz) < Mth.square_f64(distance_xz) && std.f64.abs(dy) < distance_y
+}
+
+pub fn Vec3.distance_to(v: Vec3, vec: Vec3) -> f64 {
+    let xd = vec.x - v.x
+    let yd = vec.y - v.y
+    let zd = vec.z - v.z
+    std.f64.sqrt(xd * xd + yd * yd + zd * zd)
+}
+
+pub fn Vec3.distance_to_sqr(v: Vec3, vec: Vec3) -> f64 { v.distance_to_sqr_xyz(vec.x, vec.y, vec.z) }
+
+pub fn Vec3.distance_to_sqr_xyz(v: Vec3, x: f64, y: f64, z: f64) -> f64 {
+    let xd = x - v.x
+    let yd = y - v.y
+    let zd = z - v.z
+    xd * xd + yd * yd + zd * zd
+}
+
+pub fn Vec3.distance_to_sqr_vec(v: Vec3, vec: Vec3) -> f64 { v.distance_to_sqr_xyz(vec.x, vec.y, vec.z) }
+
+pub fn Vec3.scale(v: Vec3, scale: f64) -> Vec3 { Vec3.multiply_xyz(v, scale, scale, scale) }
+
+pub fn Vec3.reverse(v: Vec3) -> Vec3 { Vec3.scale(v, -1.0) }
+
+pub fn Vec3.multiply(v: Vec3, scale: Vec3) -> Vec3 { Vec3.multiply_xyz(v, scale.x, scale.y, scale.z) }
+
+pub fn Vec3.multiply_xyz(v: Vec3, x_scale: f64, y_scale: f64, z_scale: f64) -> Vec3 {
+    Vec3 { x: v.x * x_scale, y: v.y * y_scale, z: v.z * z_scale }
+}
+
+pub fn Vec3.horizontal(v: Vec3) -> Vec3 { Vec3 { x: v.x, y: 0.0, z: v.z } }
+
+pub fn Vec3.offset_random(v: Vec3, mut random: LegacyRandomSource, offset: f32) -> Vec3 {
+    v.add_xyz(
+        ((random.next_float() - 0.5) * offset).to_f64(),
+        ((random.next_float() - 0.5) * offset).to_f64(),
+        ((random.next_float() - 0.5) * offset).to_f64()
+    )
+}
+
+pub fn Vec3.offset_random_xz(v: Vec3, mut random: LegacyRandomSource, offset: f32) -> Vec3 {
+    v.add_xyz(((random.next_float() - 0.5) * offset).to_f64(), 0.0, ((random.next_float() - 0.5) * offset).to_f64())
+}
+
+pub fn Vec3.length(v: Vec3) -> f64 { std.f64.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
+
+pub fn Vec3.length_sqr(v: Vec3) -> f64 { v.x * v.x + v.y * v.y + v.z * v.z }
+
+pub fn Vec3.horizontal_distance(v: Vec3) -> f64 { std.f64.sqrt(v.x * v.x + v.z * v.z) }
+
+pub fn Vec3.horizontal_distance_sqr(v: Vec3) -> f64 { v.x * v.x + v.z * v.z }
+
+pub fn Vec3.lerp(v: Vec3, vec: Vec3, a: f64) -> Vec3 {
+    Vec3 {
+        x: Mth.lerp_f64(a, v.x, vec.x),
+        y: Mth.lerp_f64(a, v.y, vec.y),
+        z: Mth.lerp_f64(a, v.z, vec.z),
+    }
+}
+
+pub fn Vec3.x_rot(v: Vec3, radians: f32) -> Vec3 {
+    let cos = Mth.cos(radians.to_f64())
+    let sin = Mth.sin(radians.to_f64())
+    let xx = v.x
+    let yy = v.y * cos.to_f64() + v.z * sin.to_f64()
+    let zz = v.z * cos.to_f64() - v.y * sin.to_f64()
+    Vec3 { x: xx, y: yy, z: zz }
+}
+
+pub fn Vec3.y_rot(v: Vec3, radians: f32) -> Vec3 {
+    let cos = Mth.cos(radians.to_f64())
+    let sin = Mth.sin(radians.to_f64())
+    let xx = v.x * cos.to_f64() + v.z * sin.to_f64()
+    let yy = v.y
+    let zz = v.z * cos.to_f64() - v.x * sin.to_f64()
+    Vec3 { x: xx, y: yy, z: zz }
+}
+
+pub fn Vec3.z_rot(v: Vec3, radians: f32) -> Vec3 {
+    let cos = Mth.cos(radians.to_f64())
+    let sin = Mth.sin(radians.to_f64())
+    let xx = v.x * cos.to_f64() + v.y * sin.to_f64()
+    let yy = v.y * cos.to_f64() - v.x * sin.to_f64()
+    let zz = v.z
+    Vec3 { x: xx, y: yy, z: zz }
+}
+
+pub fn Vec3.rotate_clockwise_90(v: Vec3) -> Vec3 { Vec3 { x: -v.z, y: v.y, z: v.x } }
+
+pub fn Vec3.direction_from_rotation(rotation: Vec2) -> Vec3 {
+    Vec3.direction_from_rotation_xy(rotation.x, rotation.y)
+}
+
+pub fn Vec3.direction_from_rotation_xy(rot_x: f32, rot_y: f32) -> Vec3 {
+    let y_angle = (-rot_y * Mth.DEG_TO_RAD - Mth.PI).to_f64()
+    let y_cos = Mth.cos(y_angle)
+    let y_sin = Mth.sin(y_angle)
+    let x_angle = (-rot_x * Mth.DEG_TO_RAD).to_f64()
+    let x_cos = -Mth.cos(x_angle)
+    let x_sin = Mth.sin(x_angle)
+    Vec3 { x: (y_sin * x_cos).to_f64(), y: x_sin.to_f64(), z: (y_cos * x_cos).to_f64() }
+}
+
+pub fn Vec3.rotation(v: Vec3) -> Vec2 {
+    let yaw = std.f64.atan2(-v.x, v.z).to_f32() * Mth.RAD_TO_DEG
+    let pitch = std.f64.asin(-v.y / std.f64.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)).to_f32() * Mth.RAD_TO_DEG
+    Vec2.new(pitch, yaw)
+}
+
+pub fn Vec3.projected_on(v: Vec3, onto: Vec3) -> Vec3 {
+    if onto.length_sqr() == 0.0 { onto } else { Vec3.scale(Vec3.scale(onto, v.dot(onto)), 1.0 / onto.length_sqr()) }
+}
+
+pub fn Vec3.is_finite(v: Vec3) -> bool {
+    std.f64.is_finite(v.x) && std.f64.is_finite(v.y) && std.f64.is_finite(v.z)
+}
+
+pub fn Vec3.to_vec3f(v: Vec3) -> Vec3f { Vec3f.new(v.x.to_f32(), v.y.to_f32(), v.z.to_f32()) }
+
+// Vanilla's Vec3.STREAM_CODEC (three doubles, big-endian like Netty's ByteBuf).
+// Consts cannot hold function fields in Blood, so codecs are built by functions.
+// The plain encode/decode functions are public because Blood 0.0.23 rejects
+// calling a stored fn value with a `mut` argument whose type contains a view
+// (`cannot_mutate_immutable_borrow` on std.bytes.Reader); chained decoding
+// must call these directly with `mut r`.
+pub fn Vec3.stream_codec() -> StreamCodec<Vec3> {
+    StreamCodec.leaf(vec3_encode, vec3_decode)
+}
+
+pub fn vec3_encode(v: Vec3, mut w: std.bytes.Writer) {
+    w.push_u64_be(f64.to_bits(v.x))
+    w.push_u64_be(f64.to_bits(v.y))
+    w.push_u64_be(f64.to_bits(v.z))
+}
+
+pub fn vec3_decode(mut r: std.bytes.Reader) -> Option<Vec3> {
+    let x = r.u64_be()
+    let y = r.u64_be()
+    let z = r.u64_be()
+    match (x, y, z) {
+        (.Some(a), .Some(b), .Some(c)) => .Some(Vec3.new(f64.from_bits(a), f64.from_bits(b), f64.from_bits(c))),
+        _ => .None,
+    }
+}
+
+impl std.Show for Vec3 {
+    // Reference toString: "(x, y, z)".
+    fn show(v: Vec3, mut s: str) {
+        s.push("(")
+        s.push("${v.x}, ${v.y}, ${v.z})")
+    }
+}

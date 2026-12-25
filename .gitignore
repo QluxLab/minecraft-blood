@@ -24,6 +24,7 @@ out/
 
 # Blood toolchain store, build artifacts, and the compiled binary
 .blood/
+/result
 *.exe
 *.dll
 *.pdb

@@ -1,0 +1,1382 @@
+namespace minecraft.util
+
+test "mth: quantized sine table matches java" {
+    assert Mth.sin(0.0) == 0.0
+    assert Mth.cos(0.0) == 1.0
+    assert Mth.sin(0.1) == 0.09982981
+    assert Mth.cos(0.1) == 0.99500453
+    assert Mth.sin(-0.1) == -0.09982981
+    assert Mth.cos(-0.1) == 0.99500453
+    assert Mth.sin(0.5) == 0.47940964
+    assert Mth.cos(0.5) == 0.87759125
+    assert Mth.sin(-0.5) == -0.47940964
+    assert Mth.cos(-0.5) == 0.87759125
+    assert Mth.sin(1.0) == 0.8414514
+    assert Mth.cos(1.0) == 0.54033285
+    assert Mth.sin(-1.0) == -0.8414514
+    assert Mth.cos(-1.0) == 0.54033285
+    assert Mth.sin(1.5707963267948966) == 1.0
+    assert Mth.cos(1.5707963267948966) == 0.0
+    assert Mth.sin(-1.5707963267948966) == -1.0
+    assert Mth.cos(-1.5707963267948966) == 0.0
+    assert Mth.sin(3.141592653589793) == 0.0
+    assert Mth.cos(3.141592653589793) == -1.0
+    assert Mth.sin(-3.141592653589793) == -0.0
+    assert Mth.cos(-3.141592653589793) == -1.0
+    assert Mth.sin(2.0) == 0.9092877
+    assert Mth.cos(2.0) == -0.41616803
+    assert Mth.sin(-2.0) == -0.9092877
+    assert Mth.cos(-2.0) == -0.41616803
+    assert Mth.sin(3.0) == 0.14113283
+    assert Mth.cos(3.0) == -0.98999065
+    assert Mth.sin(6.283185307179586) == 0.0
+    assert Mth.cos(6.283185307179586) == 1.0
+    assert Mth.sin(10.0) == -0.54403853
+    assert Mth.cos(10.0) == -0.83906025
+    assert Mth.sin(-10.0) == 0.54403853
+    assert Mth.cos(-10.0) == -0.83906025
+    assert Mth.sin(100.5) == -0.030962288
+    assert Mth.cos(100.5) == 0.99952054
+    assert Mth.sin(-100.5) == 0.030962288
+    assert Mth.cos(-100.5) == 0.99952054
+    assert Mth.sin(1234.5) == 0.14540264
+    assert Mth.cos(1234.5) == -0.98937255
+    assert Mth.sin(-9876.25) == 0.7939755
+    assert Mth.cos(-9876.25) == 0.6079498
+    assert Mth.sin(100000.0) == 0.035753306
+    assert Mth.cos(100000.0) == -0.9993606
+    assert Mth.sin(1.0E7) == 0.4205221
+    assert Mth.cos(1.0E7) == -0.9072823
+    assert Mth.sin(2.5) == 0.598468
+    assert Mth.cos(2.5) == -0.80114675
+    assert Mth.sin(-2.5) == -0.598468
+    assert Mth.cos(-2.5) == -0.80114675
+    assert Mth.sin(0.7853981633974483) == 0.70710677
+    assert Mth.cos(0.7853981633974483) == 0.70710677
+}
+test "mth: basic helpers match java" {
+    assert Mth.sqrt_f32(4.0) == 2.0
+    assert Mth.sqrt_f32(2.0) == 1.4142135
+    assert Mth.sqrt_f32(0.25) == 0.5
+    assert Mth.sqrt_f32(123.456) == 11.111075
+    assert std.f32.is_nan(Mth.sqrt_f32(-4.0))
+    assert Mth.sqrt_f32(1.0E-8) == 1.0E-4
+    assert Mth.sqrt_f32(1.0E8) == 10000.0
+    assert Mth.length_2d_f64(4.0, 12.0) == 12.649110640673518
+    assert Mth.length_2d_f64(2.0, 6.0) == 6.324555320336759
+    assert Mth.length_2d_f64(0.25, 0.75) == 0.7905694150420949
+    assert Mth.length_2d_f64(123.456, 370.368) == 390.4021508137474
+    assert Mth.length_2d_f64(-4.0, -12.0) == 12.649110640673518
+    assert Mth.length_2d_f64(1.0E-8, 3.0000000000000004E-8) == 3.16227766016838E-8
+    assert Mth.length_2d_f64(1.0E8, 3.0E8) == 3.1622776601683795E8
+    assert Mth.length_2d_f32(3.0, 4.0) == 5.0
+    assert Mth.length_2d_f32(5.0, 12.0) == 13.0
+    assert Mth.length_3d_f32(1.0, 2.0, 2.0) == 3.0
+    assert Mth.length_3d_f64(3.0, 4.0, 12.0) == 13.0
+    assert Mth.length_squared_2d_f32(3.0, 4.0) == 25.0
+    assert Mth.length_squared_3d_f64(1.0, 2.0, 2.0) == 9.0
+    assert Mth.abs_i32(0) == 0
+    assert Mth.abs_i32(5) == 5
+    assert Mth.abs_i32(-5) == 5
+    assert Mth.abs_i32(2147483647) == 2147483647
+    assert Mth.abs_i32(-2147483648) == -2147483648
+    assert Mth.abs_max_i32(3, -4) == 4
+    assert Mth.abs_max_i32(-3, 2) == 3
+    assert Mth.abs_f32(-2.5) == 2.5
+    assert Mth.abs_max_f64(-3.5, 2.5) == 3.5
+    assert Mth.chessboard_distance(0, 0, 3, 4) == 4
+    assert Mth.chessboard_distance(0, 0, -3, -4) == 4
+    assert Mth.chessboard_distance(5, 5, 5, 5) == 0
+    assert Mth.chessboard_distance(-1, -2, 3, 2) == 4
+    assert Mth.floor_div_i32(7, 2) == 3
+    assert Mth.floor_div_i32(-7, 2) == -4
+    assert Mth.floor_div_i32(7, -2) == -4
+    assert Mth.floor_div_i32(-7, -2) == 3
+    assert Mth.floor_div_i32(0, 5) == 0
+    assert Mth.floor_div_i32(5, 5) == 1
+    assert Mth.floor_div_i32(1, 1) == 1
+    assert Mth.floor_div_i32(-1, 1) == -1
+    assert Mth.floor_div_i32(2147483647, 3) == 715827882
+    assert Mth.floor_div_i32(-2147483648, 3) == -715827883
+    assert Mth.floor_div_i32(-2147483648, -1) == -2147483648
+    assert Mth.equal_f32(1.0, 1.000001)
+    assert !Mth.equal_f32(1.0, 1.00002)
+    assert Mth.equal_f64(1.0, 1.000001)
+    assert !Mth.equal_f64(1.0, 1.00002)
+    assert Mth.positive_modulo(7, 3) == 1
+    assert Mth.positive_modulo(-7, 3) == 2
+    assert Mth.positive_modulo(7, -3) == -2
+    assert Mth.positive_modulo(-7, -3) == -1
+    assert Mth.positive_modulo(0, 5) == 0
+    assert Mth.positive_modulo(5, 5) == 0
+    assert Mth.positive_modulo(2147483647, 7) == 1
+    assert Mth.positive_modulo(-2147483648, 7) == 5
+    assert Mth.positive_modulo(10, 10) == 0
+    assert Mth.positive_modulo(9, 10) == 9
+    assert Mth.positive_modulo_f64(7.5, 2.5) == 0.0
+    assert Mth.positive_modulo_f32(7.5, 2.5) == 0.0
+    assert Mth.positive_modulo_f64(-7.5, 2.5) == 0.0
+    assert Mth.positive_modulo_f32(-7.5, 2.5) == 0.0
+    assert Mth.positive_modulo_f64(7.5, -2.5) == -0.0
+    assert Mth.positive_modulo_f32(7.5, -2.5) == -0.0
+    assert Mth.positive_modulo_f64(-7.5, -2.5) == -0.0
+    assert Mth.positive_modulo_f32(-7.5, -2.5) == -0.0
+    assert Mth.positive_modulo_f64(0.5, 0.25) == 0.0
+    assert Mth.positive_modulo_f32(0.5, 0.25) == 0.0
+    assert Mth.positive_modulo_f64(-0.1, 0.3) == 0.19999999999999998
+    assert Mth.positive_modulo_f32(-0.1, 0.3) == 0.20000002
+    assert Mth.positive_modulo_f64(1.0, 1.0) == 0.0
+    assert Mth.positive_modulo_f32(1.0, 1.0) == 0.0
+    assert Mth.is_multiple_of(10, 5) == true
+    assert Mth.is_multiple_of(10, 3) == false
+    assert Mth.is_multiple_of(0, 5) == true
+    assert Mth.is_multiple_of(-10, 5) == true
+    assert Mth.is_multiple_of(7, 7) == true
+    assert Mth.is_multiple_of(15, 4) == false
+    assert Mth.square_i32(65536) == 0
+    assert Mth.square_i32(-3) == 9
+    assert Mth.square_i64(4294967296) == 0
+    assert Mth.square_f64(2.5) == 6.25
+    assert Mth.cube(2.0) == 8.0
+}
+test "mth: narrowing casts wrap like java" {
+    assert Mth.floor_f64(3.0E9) == 2147483647
+    assert Mth.ceil_f64(3.0E9) == 2147483647
+    assert Mth.lfloor(3.0E9) == 3000000000
+    assert Mth.ceil_long(3.0E9) == 3000000000
+    assert Mth.floor_f64(1.0E10) == 2147483647
+    assert Mth.ceil_f64(1.0E10) == 2147483647
+    assert Mth.lfloor(1.0E10) == 10000000000
+    assert Mth.ceil_long(1.0E10) == 10000000000
+    assert Mth.floor_f64(-1.0E10) == -2147483648
+    assert Mth.ceil_f64(-1.0E10) == -2147483648
+    assert Mth.lfloor(-1.0E10) == -10000000000
+    assert Mth.ceil_long(-1.0E10) == -10000000000
+    assert Mth.floor_f64(std.f64.INFINITY) == 2147483647
+    assert Mth.ceil_f64(std.f64.INFINITY) == 2147483647
+    assert Mth.lfloor(std.f64.INFINITY) == 9223372036854775807
+    assert Mth.ceil_long(std.f64.INFINITY) == 9223372036854775807
+    assert Mth.floor_f64(std.f64.NEG_INFINITY) == -2147483648
+    assert Mth.ceil_f64(std.f64.NEG_INFINITY) == -2147483648
+    assert Mth.lfloor(std.f64.NEG_INFINITY) == -9223372036854775808
+    assert Mth.ceil_long(std.f64.NEG_INFINITY) == -9223372036854775808
+    assert Mth.floor_f64(std.f64.NAN) == 0
+    assert Mth.ceil_f64(std.f64.NAN) == 0
+    assert Mth.lfloor(std.f64.NAN) == 0
+    assert Mth.ceil_long(std.f64.NAN) == 0
+    assert Mth.floor_f64(2.147483648E9) == 2147483647
+    assert Mth.ceil_f64(2.147483648E9) == 2147483647
+    assert Mth.lfloor(2.147483648E9) == 2147483648
+    assert Mth.ceil_long(2.147483648E9) == 2147483648
+    assert Mth.floor_f64(-2.147483649E9) == -2147483648
+    assert Mth.ceil_f64(-2.147483649E9) == -2147483648
+    assert Mth.lfloor(-2.147483649E9) == -2147483649
+    assert Mth.ceil_long(-2.147483649E9) == -2147483649
+    assert Mth.floor_f64(0.5) == 0
+    assert Mth.ceil_f64(0.5) == 1
+    assert Mth.lfloor(0.5) == 0
+    assert Mth.ceil_long(0.5) == 1
+    assert Mth.floor_f64(-0.5) == -1
+    assert Mth.ceil_f64(-0.5) == 0
+    assert Mth.lfloor(-0.5) == -1
+    assert Mth.ceil_long(-0.5) == 0
+    assert Mth.floor_f64(3.0) == 3
+    assert Mth.ceil_f64(3.0) == 3
+    assert Mth.lfloor(3.0) == 3
+    assert Mth.ceil_long(3.0) == 3
+    assert Mth.floor_f32(3.0E9) == 2147483647
+    assert Mth.ceil_f32(3.0E9) == 2147483647
+    assert Mth.floor_f32(-1.0E10) == -2147483648
+    assert Mth.ceil_f32(-1.0E10) == -2147483648
+    assert Mth.floor_f32(std.f32.INFINITY) == 2147483647
+    assert Mth.ceil_f32(std.f32.INFINITY) == 2147483647
+    assert Mth.floor_f32(std.f32.NAN) == 0
+    assert Mth.ceil_f32(std.f32.NAN) == 0
+    assert Mth.floor_f32(2.1474836E9) == 2147483647
+    assert Mth.ceil_f32(2.1474836E9) == 2147483647
+    assert Mth.floor_f32(3.0) == 3
+    assert Mth.ceil_f32(3.0) == 3
+}
+test "mth: lerp family matches java" {
+    assert Mth.lerp(0.25, 0.0, 10.0) == 2.5
+    assert Mth.lerp(0.5, -2.0, 4.0) == 1.0
+    assert Mth.lerp(0.0, 3.0, 7.0) == 3.0
+    assert Mth.lerp(1.0, 3.0, 7.0) == 7.0
+    assert Mth.lerp_f64(0.25, 0.0, 10.0) == 2.5
+    assert Mth.lerp_f64(0.1, 1.0, 2.0) == 1.1
+    assert Mth.lerp2(0.25, 0.5, 0.0, 10.0, 20.0, 30.0) == 12.5
+    assert Mth.lerp2_f64(0.25, 0.5, 0.0, 10.0, 20.0, 30.0) == 12.5
+    assert Mth.lerp3(0.25, 0.5, 0.75, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0) == 4.25
+    assert Mth.lerp3_f64(0.25, 0.5, 0.75, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0) == 4.25
+    assert Mth.lerp_int(0.5, 0, 10) == 5
+    assert Mth.lerp_discrete(0.5, 0, 10) == 5
+    assert Mth.lerp_int(0.25, 0, 10) == 2
+    assert Mth.lerp_discrete(0.25, 0, 10) == 3
+    assert Mth.lerp_int(0.9, 0, 10) == 9
+    assert Mth.lerp_discrete(0.9, 0, 10) == 9
+    assert Mth.lerp_int(0.5, 10, 0) == 5
+    assert Mth.lerp_discrete(0.5, 10, 0) == 5
+    assert Mth.lerp_int(0.0, 5, 5) == 5
+    assert Mth.lerp_discrete(0.0, 5, 5) == 5
+    assert Mth.lerp_int(1.0, 0, 7) == 7
+    assert Mth.lerp_discrete(1.0, 0, 7) == 7
+    assert Mth.lerp_int(0.3, -4, 9) == -1
+    assert Mth.lerp_discrete(0.3, -4, 9) == 0
+    assert Mth.catmullrom(0.5, 0.0, 1.0, 2.0, 3.0) == 1.5
+    assert Mth.catmullrom(0.25, 0.0, 1.0, 2.0, 3.0) == 1.25
+    assert Mth.catmullrom(1.0, 0.0, 1.0, 2.0, 3.0) == 2.0
+    assert Mth.catmullrom(0.0, 0.0, 1.0, 2.0, 3.0) == 1.0
+    assert Mth.catmullrom(0.5, -1.0, 2.0, 5.0, 3.0) == 3.8125
+    assert Mth.smoothstep(0.0) == 0.0
+    assert Mth.smoothstep_derivative(0.0) == 0.0
+    assert Mth.smoothstep(0.25) == 0.103515625
+    assert Mth.smoothstep_derivative(0.25) == 1.0546875
+    assert Mth.smoothstep(0.5) == 0.5
+    assert Mth.smoothstep_derivative(0.5) == 1.875
+    assert Mth.smoothstep(0.75) == 0.8964844
+    assert Mth.smoothstep_derivative(0.75) == 1.0546875
+    assert Mth.smoothstep(1.0) == 1.0
+    assert Mth.smoothstep_derivative(1.0) == 0.0
+    assert Mth.smoothstep(1.5) == 3.375
+    assert Mth.smoothstep_derivative(1.5) == 16.875
+    assert Mth.smoothstep(-0.5) == -2.375
+    assert Mth.smoothstep_derivative(-0.5) == 16.875
+    assert Mth.sign(0.0) == 0
+    assert Mth.sign(1.0) == 1
+    assert Mth.sign(-1.0) == -1
+    assert Mth.sign(0.5) == 1
+    assert Mth.sign(-0.5) == -1
+    assert Mth.sign(1.0E-300) == 1
+    assert Mth.sign(-1.0E-300) == -1
+    assert Mth.inverse_lerp_f32(5.0, 0.0, 10.0) == 0.5
+    assert Mth.inverse_lerp_f64(2.5, 0.0, 5.0) == 0.5
+    assert Mth.clamped_lerp_f32(-0.5, 0.0, 10.0) == 0.0
+    assert Mth.clamped_lerp_f32(1.5, 0.0, 10.0) == 10.0
+    assert Mth.clamped_lerp_f32(0.5, 0.0, 10.0) == 5.0
+    assert Mth.clamped_lerp_f64(-0.5, 2.0, 4.0) == 2.0
+    assert Mth.map_f32(5.0, 0.0, 10.0, 100.0, 200.0) == 150.0
+    assert Mth.map_f64(2.5, 0.0, 5.0, 10.0, 20.0) == 15.0
+    assert Mth.clamped_map_f32(-1.0, 0.0, 10.0, 100.0, 200.0) == 100.0
+    assert Mth.clamped_map_f32(11.0, 0.0, 10.0, 100.0, 200.0) == 200.0
+    assert Mth.clamped_map_f64(7.5, 0.0, 15.0, 0.0, 2.0) == 1.0
+}
+test "mth: angles match java" {
+    assert Mth.pack_degrees(0.0) == 0
+    assert Mth.unpack_degrees(0) == 0.0
+    assert Mth.pack_degrees(1.0) == 0
+    assert Mth.unpack_degrees(0) == 0.0
+    assert Mth.pack_degrees(45.0) == 32
+    assert Mth.unpack_degrees(32) == 45.0
+    assert Mth.pack_degrees(90.0) == 64
+    assert Mth.unpack_degrees(64) == 90.0
+    assert Mth.pack_degrees(135.0) == 96
+    assert Mth.unpack_degrees(96) == 135.0
+    assert Mth.pack_degrees(180.0) == -128
+    assert Mth.unpack_degrees(-128) == -180.0
+    assert Mth.pack_degrees(225.0) == -96
+    assert Mth.unpack_degrees(-96) == -135.0
+    assert Mth.pack_degrees(270.0) == -64
+    assert Mth.unpack_degrees(-64) == -90.0
+    assert Mth.pack_degrees(315.0) == -32
+    assert Mth.unpack_degrees(-32) == -45.0
+    assert Mth.pack_degrees(359.999) == -1
+    assert Mth.unpack_degrees(-1) == -1.40625
+    assert Mth.pack_degrees(360.0) == 0
+    assert Mth.unpack_degrees(0) == 0.0
+    assert Mth.pack_degrees(-1.0) == -1
+    assert Mth.unpack_degrees(-1) == -1.40625
+    assert Mth.pack_degrees(-45.0) == -32
+    assert Mth.unpack_degrees(-32) == -45.0
+    assert Mth.pack_degrees(-90.0) == -64
+    assert Mth.unpack_degrees(-64) == -90.0
+    assert Mth.pack_degrees(-180.0) == -128
+    assert Mth.unpack_degrees(-128) == -180.0
+    assert Mth.wrap_degrees(0) == 0
+    assert Mth.wrap_degrees(180) == -180
+    assert Mth.wrap_degrees(181) == -179
+    assert Mth.wrap_degrees(-180) == -180
+    assert Mth.wrap_degrees(-181) == 179
+    assert Mth.wrap_degrees(360) == 0
+    assert Mth.wrap_degrees(361) == 1
+    assert Mth.wrap_degrees(-360) == 0
+    assert Mth.wrap_degrees(-361) == -1
+    assert Mth.wrap_degrees(720) == 0
+    assert Mth.wrap_degrees(1000) == -80
+    assert Mth.wrap_degrees(-1000) == 80
+    assert Mth.wrap_degrees(2147483647) == 127
+    assert Mth.wrap_degrees(-2147483648) == -128
+    assert Mth.wrap_degrees(5) == 5
+    assert Mth.wrap_degrees(-5) == -5
+    assert Mth.wrap_degrees_i64(0) == 0.0
+    assert Mth.wrap_degrees_i64(180) == -180.0
+    assert Mth.wrap_degrees_i64(1000) == -80.0
+    assert Mth.wrap_degrees_i64(-1000) == 80.0
+    assert Mth.wrap_degrees_i64(4294967386) == -14.0
+    assert Mth.wrap_degrees_i64(-4294967386) == 14.0
+    assert Mth.wrap_degrees_i64(9223372036854775807) == 7.0
+    assert Mth.wrap_degrees_i64(-9223372036854775808) == -8.0
+    assert Mth.wrap_degrees_f32(0.0) == 0.0
+    assert Mth.wrap_degrees_f64(0.0) == 0.0
+    assert Mth.wrap_degrees_f32(45.5) == 45.5
+    assert Mth.wrap_degrees_f64(45.5) == 45.5
+    assert Mth.wrap_degrees_f32(180.0) == -180.0
+    assert Mth.wrap_degrees_f64(180.0) == -180.0
+    assert Mth.wrap_degrees_f32(-180.0) == -180.0
+    assert Mth.wrap_degrees_f64(-180.0) == -180.0
+    assert Mth.wrap_degrees_f32(359.9) == -0.1000061
+    assert Mth.wrap_degrees_f64(359.8999938964844) == -0.100006103515625
+    assert Mth.wrap_degrees_f32(-359.9) == 0.1000061
+    assert Mth.wrap_degrees_f64(-359.8999938964844) == 0.100006103515625
+    assert Mth.wrap_degrees_f32(720.5) == 0.5
+    assert Mth.wrap_degrees_f64(720.5) == 0.5
+    assert Mth.wrap_degrees_f32(-720.5) == -0.5
+    assert Mth.wrap_degrees_f64(-720.5) == -0.5
+    assert Mth.wrap_degrees_f32(1000000.0) == -80.0
+    assert Mth.wrap_degrees_f64(1000000.0) == -80.0
+    assert Mth.wrap_degrees_f32(-2.5) == -2.5
+    assert Mth.wrap_degrees_f64(-2.5) == -2.5
+    assert Mth.wrap_degrees90(0.0) == 0.0
+    assert Mth.wrap_degrees90(30.0) == 30.0
+    assert Mth.wrap_degrees90(45.0) == -45.0
+    assert Mth.wrap_degrees90(44.9) == 44.9
+    assert Mth.wrap_degrees90(60.0) == -30.0
+    assert Mth.wrap_degrees90(90.0) == 0.0
+    assert Mth.wrap_degrees90(135.0) == -45.0
+    assert Mth.wrap_degrees90(-45.0) == -45.0
+    assert Mth.wrap_degrees90(-60.0) == 30.0
+    assert Mth.wrap_degrees90(200.0) == 20.0
+    assert Mth.wrap_degrees90(-200.0) == -20.0
+    assert Mth.degrees_difference(10.0, 20.0) == 10.0
+    assert Mth.degrees_difference_abs(10.0, 20.0) == 10.0
+    assert Mth.degrees_difference(350.0, 10.0) == 20.0
+    assert Mth.degrees_difference_abs(350.0, 10.0) == 20.0
+    assert Mth.degrees_difference(-170.0, 170.0) == -20.0
+    assert Mth.degrees_difference_abs(-170.0, 170.0) == 20.0
+    assert Mth.degrees_difference(0.0, 180.0) == -180.0
+    assert Mth.degrees_difference_abs(0.0, 180.0) == 180.0
+    assert Mth.degrees_difference(180.0, 0.0) == -180.0
+    assert Mth.degrees_difference_abs(180.0, 0.0) == 180.0
+    assert Mth.degrees_difference(45.0, 315.0) == -90.0
+    assert Mth.degrees_difference_abs(45.0, 315.0) == 90.0
+    assert Mth.rotate_if_necessary(10.0, 20.0, 5.0) == 15.0
+    assert Mth.rotate_if_necessary(10.0, 20.0, 100.0) == 10.0
+    assert Mth.rotate_if_necessary(350.0, 10.0, 20.0) == -10.0
+    assert Mth.rotate_if_necessary(0.0, 180.0, 90.0) == 270.0
+    assert Mth.rotate_if_necessary(-10.0, -20.0, 5.0) == -15.0
+    assert Mth.rotate_if_necessary(170.0, -170.0, 10.0) == -180.0
+    assert Mth.approach(0.0, 10.0, 3.0) == 3.0
+    assert Mth.approach(10.0, 0.0, 3.0) == 7.0
+    assert Mth.approach(5.0, 5.0, 3.0) == 5.0
+    assert Mth.approach(0.0, 10.0, 20.0) == 10.0
+    assert Mth.approach(0.0, -10.0, 3.0) == -3.0
+    assert Mth.approach(-5.0, 5.0, 2.5) == -2.5
+    assert Mth.approach_degrees(350.0, 10.0, 5.0) == 355.0
+    assert Mth.approach_degrees(10.0, 350.0, 5.0) == 5.0
+    assert Mth.approach_degrees(0.0, 90.0, 30.0) == 30.0
+    assert Mth.approach_degrees(180.0, -180.0, 10.0) == 180.0
+    assert Mth.rot_lerp(0.5, 10.0, 20.0) == 15.0
+    assert Mth.rot_lerp_f64(0.5, 10.0, 20.0) == 15.0
+    assert Mth.rot_lerp(0.5, 350.0, 10.0) == 360.0
+    assert Mth.rot_lerp_f64(0.5, 350.0, 10.0) == 360.0
+    assert Mth.rot_lerp(-0.25, 0.0, 90.0) == -22.5
+    assert Mth.rot_lerp_f64(-0.25, 0.0, 90.0) == -22.5
+    assert Mth.rot_lerp(0.25, 0.0, 359.0) == -0.25
+    assert Mth.rot_lerp_f64(0.25, 0.0, 359.0) == -0.25
+    assert Mth.rot_lerp(1.0, 0.0, 90.0) == 90.0
+    assert Mth.rot_lerp_f64(1.0, 0.0, 90.0) == 90.0
+    assert Mth.rot_lerp_rad(0.5, 1.0, 2.0) == 1.5
+    assert Mth.rot_lerp_rad(0.5, 3.0, -3.0) == 3.1415927
+    assert Mth.rot_lerp_rad(0.25, 0.0, 3.1415927) == -0.7853982
+    assert Mth.rot_lerp_rad(0.75, -3.0, 3.0) == -3.212389
+    assert Mth.rot_lerp_rad(0.5, 3.1415927, -3.1415927) == 3.1415927
+    assert Mth.triangle_wave(0.0, 10.0) == 1.0
+    assert Mth.triangle_wave(2.5, 10.0) == 0.0
+    assert Mth.triangle_wave(5.0, 10.0) == -1.0
+    assert Mth.triangle_wave(7.5, 10.0) == 0.0
+    assert Mth.triangle_wave(12.0, 10.0) == 0.2
+    assert Mth.triangle_wave(3.0, 4.0) == 0.0
+    assert Mth.triangle_wave(1.0, 2.0) == -1.0
+    assert Mth.triangle_wave(-1.0, 4.0) == 2.0
+}
+test "mth: powers, logs and frac match java" {
+    assert Mth.smallest_encompassing_power_of_two(0) == 0
+    assert Mth.ceillog2(0) == 0
+    assert Mth.log2(0) == -1
+    assert Mth.is_power_of_two_i32(0) == false
+    assert Mth.smallest_encompassing_power_of_two(1) == 1
+    assert Mth.ceillog2(1) == 0
+    assert Mth.log2(1) == 0
+    assert Mth.is_power_of_two_i32(1) == true
+    assert Mth.smallest_encompassing_power_of_two(2) == 2
+    assert Mth.ceillog2(2) == 1
+    assert Mth.log2(2) == 1
+    assert Mth.is_power_of_two_i32(2) == true
+    assert Mth.smallest_encompassing_power_of_two(3) == 4
+    assert Mth.ceillog2(3) == 2
+    assert Mth.log2(3) == 1
+    assert Mth.is_power_of_two_i32(3) == false
+    assert Mth.smallest_encompassing_power_of_two(4) == 4
+    assert Mth.ceillog2(4) == 2
+    assert Mth.log2(4) == 2
+    assert Mth.is_power_of_two_i32(4) == true
+    assert Mth.smallest_encompassing_power_of_two(5) == 8
+    assert Mth.ceillog2(5) == 3
+    assert Mth.log2(5) == 2
+    assert Mth.is_power_of_two_i32(5) == false
+    assert Mth.smallest_encompassing_power_of_two(8) == 8
+    assert Mth.ceillog2(8) == 3
+    assert Mth.log2(8) == 3
+    assert Mth.is_power_of_two_i32(8) == true
+    assert Mth.smallest_encompassing_power_of_two(9) == 16
+    assert Mth.ceillog2(9) == 4
+    assert Mth.log2(9) == 3
+    assert Mth.is_power_of_two_i32(9) == false
+    assert Mth.smallest_encompassing_power_of_two(16) == 16
+    assert Mth.ceillog2(16) == 4
+    assert Mth.log2(16) == 4
+    assert Mth.is_power_of_two_i32(16) == true
+    assert Mth.smallest_encompassing_power_of_two(17) == 32
+    assert Mth.ceillog2(17) == 5
+    assert Mth.log2(17) == 4
+    assert Mth.is_power_of_two_i32(17) == false
+    assert Mth.smallest_encompassing_power_of_two(100) == 128
+    assert Mth.ceillog2(100) == 7
+    assert Mth.log2(100) == 6
+    assert Mth.is_power_of_two_i32(100) == false
+    assert Mth.smallest_encompassing_power_of_two(255) == 256
+    assert Mth.ceillog2(255) == 8
+    assert Mth.log2(255) == 7
+    assert Mth.is_power_of_two_i32(255) == false
+    assert Mth.smallest_encompassing_power_of_two(256) == 256
+    assert Mth.ceillog2(256) == 8
+    assert Mth.log2(256) == 8
+    assert Mth.is_power_of_two_i32(256) == true
+    assert Mth.smallest_encompassing_power_of_two(1024) == 1024
+    assert Mth.ceillog2(1024) == 10
+    assert Mth.log2(1024) == 10
+    assert Mth.is_power_of_two_i32(1024) == true
+    assert Mth.smallest_encompassing_power_of_two(65535) == 65536
+    assert Mth.ceillog2(65535) == 16
+    assert Mth.log2(65535) == 15
+    assert Mth.is_power_of_two_i32(65535) == false
+    assert Mth.smallest_encompassing_power_of_two(65536) == 65536
+    assert Mth.ceillog2(65536) == 16
+    assert Mth.log2(65536) == 16
+    assert Mth.is_power_of_two_i32(65536) == true
+    assert Mth.smallest_encompassing_power_of_two(2147483647) == -2147483648
+    assert Mth.ceillog2(2147483647) == 31
+    assert Mth.log2(2147483647) == 30
+    assert Mth.is_power_of_two_i32(2147483647) == false
+    assert Mth.is_power_of_two_i64(0) == false
+    assert Mth.is_power_of_two_i64(1) == true
+    assert Mth.is_power_of_two_i64(4294967296) == true
+    assert Mth.is_power_of_two_i64(-4) == false
+    assert Mth.is_power_of_two_i64(9223372036854775807) == false
+    assert Mth.smallest_square_side(0) == 0
+    assert Mth.smallest_square_side(1) == 1
+    assert Mth.smallest_square_side(2) == 2
+    assert Mth.smallest_square_side(3) == 2
+    assert Mth.smallest_square_side(4) == 2
+    assert Mth.smallest_square_side(5) == 3
+    assert Mth.smallest_square_side(8) == 3
+    assert Mth.smallest_square_side(9) == 3
+    assert Mth.smallest_square_side(10) == 4
+    assert Mth.smallest_square_side(16) == 4
+    assert Mth.smallest_square_side(17) == 5
+    assert Mth.smallest_square_side(64) == 8
+    assert Mth.smallest_square_side(100) == 10
+    assert Mth.smallest_square_side(121) == 11
+    assert Mth.smallest_square_side(1000) == 32
+    assert Mth.frac_f32(1.5) == 0.5
+    assert Mth.frac_f32(-1.5) == 0.5
+    assert Mth.frac_f32(2.0) == 0.0
+    assert Mth.frac_f32(-0.25) == 0.75
+    assert Mth.frac_f32(123.456) == 0.45600128
+    assert Mth.frac_f32(-123.456) == 0.5439987
+    assert Mth.frac_f32(0.0) == 0.0
+    assert Mth.frac_f64(1.5) == 0.5
+    assert Mth.frac_f64(-1.5) == 0.5
+    assert Mth.frac_f64(2.0) == 0.0
+    assert Mth.frac_f64(-0.25) == 0.75
+    assert Mth.frac_f64(123.456) == 0.45600000000000307
+    assert Mth.frac_f64(-123.456) == 0.5439999999999969
+    assert Mth.frac_f64(0.0) == 0.0
+}
+test "mth: get_seed matches java" {
+    assert Mth.get_seed(0, 0, 0) == 0
+    assert Mth.get_seed(1, 2, 3) == -33674130277896
+    assert Mth.get_seed(-5, 100, 7) == 71255435691653
+    assert Mth.get_seed(2147483647, -2147483648, 12345) == -119635804080489
+    assert Mth.get_seed(100, -200, 300) == 66696500008790
+    assert Mth.get_seed(123456, 654321, -987654) == -123178714592467
+}
+test "mth: fast math matches java" {
+    assert Mth.fast_inv_sqrt(0.25) == 1.996616285423629
+    assert Mth.fast_inv_sqrt(2.0) == 0.7069296507954639
+    assert Mth.fast_inv_sqrt(1.0) == 0.9983081427118145
+    assert Mth.fast_inv_sqrt(123.456) == 0.08994911619182545
+    assert Mth.fast_inv_sqrt(1.0E-8) == 9983.174609363716
+    assert Mth.fast_inv_sqrt(1.0E8) == 9.986454047699158E-5
+    assert Mth.fast_inv_sqrt(4.0) == 0.4991540713559072
+    assert Mth.fast_inv_cube_root(0.25) == 1.5874012
+    assert Mth.fast_inv_cube_root(2.0) == 0.7937006
+    assert Mth.fast_inv_cube_root(1.0) == 1.000001
+    assert Mth.fast_inv_cube_root(8.0) == 0.5000005
+    assert Mth.fast_inv_cube_root(123.456) == 0.20083031
+    assert Mth.fast_inv_cube_root(0.001) == 10.0
+    assert Mth.inv_sqrt_f32(4.0) == 0.5
+    assert Mth.inv_sqrt_f64(4.0) == 0.5
+    assert Mth.inv_sqrt_f64(2.0) == 0.7071067811865475
+}
+test "mth: atan2 within tolerance of java" {
+    assert std.f64.abs(Mth.atan2(1.0, 0.0) - 1.5707963267948966) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(0.0, 1.0) - 0.0) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(-1.0, 0.0) - -1.5707963267948966) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(0.0, -1.0) - 3.141592653589793) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(1.0, 1.0) - 0.7853981633974483) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(-1.0, 1.0) - -0.7853981633974483) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(1.0, -1.0) - 2.356194490192345) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(-1.0, -1.0) - -2.356194490192345) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(3.0, 4.0) - 0.6435011087932844) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(-3.0, 4.0) - -0.6435011087932844) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(3.0, -4.0) - 2.498091544796509) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(-3.0, -4.0) - -2.498091544796509) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(0.5, 0.1) - 1.373400766945016) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(-100.0, 250.0) - -0.3805063771123649) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(1.0E-8, 1.0E-8) - 0.7853981633974483) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(123.456, -789.01) - 2.9863816502562894) < 1.0E-5
+    assert std.f64.abs(Mth.atan2(0.0, 0.0) - 0.0) < 1.0E-5
+}
+test "mth: hsv to rgb matches java" {
+    assert Mth.hsv_to_rgb(0.0, 1.0, 1.0) == 16711680
+    assert Mth.hsv_to_argb(0.0, 1.0, 1.0, 128) == -2130771968
+    assert Mth.hsv_to_rgb(0.5, 0.5, 0.8) == 6737100
+    assert Mth.hsv_to_argb(0.5, 0.5, 0.8, 128) == -2140746548
+    assert Mth.hsv_to_rgb(0.8, 0.2, 1.0) == 16043263
+    assert Mth.hsv_to_argb(0.8, 0.2, 1.0, 128) == -2131440385
+    assert Mth.hsv_to_rgb(0.33, 1.0, 1.0) == 392960
+    assert Mth.hsv_to_argb(0.33, 1.0, 1.0, 128) == -2147090688
+    assert Mth.hsv_to_rgb(0.66, 1.0, 0.5) == 1407
+    assert Mth.hsv_to_argb(0.66, 1.0, 0.5, 128) == -2147482241
+    assert Mth.hsv_to_rgb(0.0, 0.0, 0.0) == 0
+    assert Mth.hsv_to_argb(0.0, 0.0, 0.0, 128) == -2147483648
+    assert Mth.hsv_to_rgb(0.25, 1.0, 1.0) == 8388352
+    assert Mth.hsv_to_argb(0.25, 1.0, 1.0, 128) == -2139095296
+    assert Mth.hsv_to_rgb(0.75, 0.5, 0.25) == 3088191
+    assert Mth.hsv_to_argb(0.75, 0.5, 0.25, 128) == -2144395457
+    assert Mth.hsv_to_rgb(0.9, 0.9, 0.1) == 1638928
+    assert Mth.hsv_to_argb(0.9, 0.9, 0.1, 128) == -2145844720
+}
+test "mth: murmur mixer matches java" {
+    assert Mth.murmur_hash3_mixer(0) == 0
+    assert Mth.murmur_hash3_mixer(1) == 1364076727
+    assert Mth.murmur_hash3_mixer(-1) == -2114883783
+    assert Mth.murmur_hash3_mixer(12345) == 1011272156
+    assert Mth.murmur_hash3_mixer(-12345) == -413722947
+    assert Mth.murmur_hash3_mixer(2147483647) == -104067416
+    assert Mth.murmur_hash3_mixer(-2147483648) == 1832674720
+    assert Mth.murmur_hash3_mixer(1597463007) == 642952553
+    assert Mth.murmur_hash3_mixer(255) == 1818482051
+    assert Mth.murmur_hash3_mixer(65535) == -1573147033
+}
+test "mth: binary search matches java" {
+    assert Mth.binary_search(0, 10, { i => i >= 3 }) == 3
+    assert Mth.binary_search(0, 10, { i => i >= 0 }) == 0
+    assert Mth.binary_search(0, 10, { i => i >= 100 }) == 10
+    assert Mth.binary_search(5, 5, { i => true }) == 5
+    assert Mth.binary_search(-5, 5, { i => i >= -3 }) == -3
+    assert Mth.binary_search(0, 100, { i => i >= 50 }) == 50
+    assert Mth.binary_search(-10, -1, { i => i >= -5 }) == -5
+    assert Mth.binary_search(0, 1, { i => i >= 0 }) == 0
+}
+test "mth: out_from_origin matches java stream" {
+    let v = Mth.out_from_origin(0, -3, 3, 1)
+    assert v.len() == 7
+    assert v[0] == 0
+    assert v[1] == 1
+    assert v[2] == -1
+    assert v[3] == 2
+    assert v[4] == -2
+    assert v[5] == 3
+    assert v[6] == -3
+    let v = Mth.out_from_origin(0, -2, 2, 2)
+    assert v.len() == 3
+    assert v[0] == 0
+    assert v[1] == 2
+    assert v[2] == -2
+    let v = Mth.out_from_origin(5, 0, 10, 3)
+    assert v.len() == 3
+    assert v[0] == 5
+    assert v[1] == 8
+    assert v[2] == 2
+    let v = Mth.out_from_origin(-5, -10, -1, 2)
+    assert v.len() == 5
+    assert v[0] == -5
+    assert v[1] == -3
+    assert v[2] == -7
+    assert v[3] == -1
+    assert v[4] == -9
+    let v = Mth.out_from_origin(0, 0, 0, 1)
+    assert v.len() == 1
+    assert v[0] == 0
+    let v = Mth.out_from_origin(3, 0, 5, 1)
+    assert v.len() == 6
+    assert v[0] == 3
+    assert v[1] == 4
+    assert v[2] == 2
+    assert v[3] == 5
+    assert v[4] == 1
+    assert v[5] == 0
+    let v = Mth.out_from_origin(-7, -7, 7, 4)
+    assert v.len() == 4
+    assert v[0] == -7
+    assert v[1] == -3
+    assert v[2] == 1
+    assert v[3] == 5
+}
+test "mth: misc integer helpers match java" {
+    assert Mth.get_int("42", 99) == 42
+    assert Mth.get_int("-7", 99) == -7
+    assert Mth.get_int("abc", 99) == 99
+    assert Mth.get_int("", 99) == 99
+    assert Mth.get_int("2147483647", 99) == 2147483647
+    assert Mth.get_int("2147483648", 99) == 99
+    assert Mth.get_int("-2147483648", 99) == -2147483648
+    assert Mth.get_int("-2147483649", 99) == 99
+    assert Mth.get_int("4294967297", 99) == 99
+    assert Mth.get_int("99999999999999999999", 99) == 99
+    assert Mth.get_int("0", 99) == 0
+    assert Mth.quantize(1.0, 1) == 1
+    assert Mth.quantize(7.5, 2) == 6
+    assert Mth.quantize(-7.5, 2) == -8
+    assert Mth.quantize(100.0, 16) == 96
+    assert Mth.quantize(0.9, 1) == 0
+    assert Mth.quantize(-0.5, 1) == -1
+    assert Mth.quantize(123.456, 1) == 123
+    assert Mth.quantize(-123.456, 1) == -124
+    assert Mth.round_toward_i32(7, 3) == 9
+    assert Mth.positive_ceil_div_i32(7, 3) == 3
+    assert Mth.round_toward_i32(6, 3) == 6
+    assert Mth.positive_ceil_div_i32(6, 3) == 2
+    assert Mth.round_toward_i32(-7, 3) == -6
+    assert Mth.positive_ceil_div_i32(-7, 3) == -2
+    assert Mth.round_toward_i32(-6, 3) == -6
+    assert Mth.positive_ceil_div_i32(-6, 3) == -2
+    assert Mth.round_toward_i32(0, 5) == 0
+    assert Mth.positive_ceil_div_i32(0, 5) == 0
+    assert Mth.round_toward_i32(16, 4) == 16
+    assert Mth.positive_ceil_div_i32(16, 4) == 4
+    assert Mth.round_toward_i32(-16, 4) == -16
+    assert Mth.positive_ceil_div_i32(-16, 4) == -4
+    assert Mth.round_toward_i32(1, 1) == 1
+    assert Mth.positive_ceil_div_i32(1, 1) == 1
+    assert Mth.round_toward_i32(-2147483648, 3) == -2147483647
+    assert Mth.positive_ceil_div_i32(-2147483648, 3) == 715827883
+    assert Mth.round_toward_i32(2147483647, 2147483647) == 2147483647
+    assert Mth.positive_ceil_div_i32(2147483647, 2147483647) == 1
+    assert Mth.round_toward_i64(7, 3) == 9
+    assert Mth.positive_ceil_div_i64(7, 3) == 3
+    assert Mth.round_toward_i64(-7, 3) == -6
+    assert Mth.positive_ceil_div_i64(-7, 3) == -2
+    assert Mth.round_toward_i64(0, 5) == 0
+    assert Mth.positive_ceil_div_i64(0, 5) == 0
+    assert Mth.round_toward_i64(16, 4) == 16
+    assert Mth.positive_ceil_div_i64(16, 4) == 4
+    assert Mth.round_toward_i64(-9223372036854775808, 3) == -9223372036854775807
+    assert Mth.positive_ceil_div_i64(-9223372036854775808, 3) == 3074457345618258603
+    assert Mth.round_toward_i64(9223372036854775807, 9223372036854775807) == 9223372036854775807
+    assert Mth.positive_ceil_div_i64(9223372036854775807, 9223372036854775807) == 1
+    assert Mth.round_toward_i64(5, -1) == 5
+    assert Mth.positive_ceil_div_i64(5, -1) == -5
+    assert Mth.round_toward_i64(-9223372036854775808, -1) == -9223372036854775808
+    assert Mth.positive_ceil_div_i64(-9223372036854775808, -1) == -9223372036854775808
+}
+test "mth: wobble matches java" {
+    assert Mth.wobble(0.0) == 2.3096776008605957E-8
+    assert Mth.wobble(0.5) == 0.5000000168260872
+    assert Mth.wobble(-0.5) == -0.5000000168798328
+    assert Mth.wobble(1.0) == 1.0000000400813998
+    assert Mth.wobble(123.456) == 123.45599998174457
+    assert Mth.wobble(-0.001) == -0.001000023123651743
+    assert Mth.wobble(1000000.0) == 1000000.000000012
+    assert Mth.wobble(2.5) == 2.4999999705748857
+    assert Mth.wobble(-12.75) == -12.749999958437687
+}
+test "random: Mth helpers and source match java" {
+    let s = LegacyRandomSource.new(0)
+    assert Mth.next_int(mut s, 5, 15) == 5
+    let s = LegacyRandomSource.new(0)
+    assert Mth.next_int(mut s, 9, 3) == 9
+    let s = LegacyRandomSource.new(0)
+    assert Mth.random_between_inclusive(mut s, -5, 10) == 6
+    let s = LegacyRandomSource.new(0)
+    assert Mth.next_float(mut s, 1.0, 3.0) == 2.4619355
+    let s = LegacyRandomSource.new(0)
+    assert Mth.next_double(mut s, 0.0, 10.0) == 7.309677600860596
+    let s = LegacyRandomSource.new(0)
+    assert Mth.random_between(mut s, 0.0, 5.0) == 3.6548388
+    let s = LegacyRandomSource.new(0)
+    assert Mth.normal(mut s, 10.0, 2.0) == 11.605066
+    
+    let s = LegacyRandomSource.new(12345)
+    assert Mth.next_int(mut s, 5, 15) == 11
+    let s = LegacyRandomSource.new(12345)
+    assert Mth.next_int(mut s, 9, 3) == 9
+    let s = LegacyRandomSource.new(12345)
+    assert Mth.random_between_inclusive(mut s, -5, 10) == 0
+    let s = LegacyRandomSource.new(12345)
+    assert Mth.next_float(mut s, 1.0, 3.0) == 1.7236061
+    let s = LegacyRandomSource.new(12345)
+    assert Mth.next_double(mut s, 0.0, 10.0) == 3.618031144142151
+    let s = LegacyRandomSource.new(12345)
+    assert Mth.random_between(mut s, 0.0, 5.0) == 1.8090153
+    let s = LegacyRandomSource.new(12345)
+    assert Mth.normal(mut s, 10.0, 2.0) == 9.624382
+    
+    let s = LegacyRandomSource.new(-99)
+    assert Mth.next_int(mut s, 5, 15) == 12
+    let s = LegacyRandomSource.new(-99)
+    assert Mth.next_int(mut s, 9, 3) == 9
+    let s = LegacyRandomSource.new(-99)
+    assert Mth.random_between_inclusive(mut s, -5, 10) == -1
+    let s = LegacyRandomSource.new(-99)
+    assert Mth.next_float(mut s, 1.0, 3.0) == 1.5547265
+    let s = LegacyRandomSource.new(-99)
+    assert Mth.next_double(mut s, 0.0, 10.0) == 2.7736327052116394
+    let s = LegacyRandomSource.new(-99)
+    assert Mth.random_between(mut s, 0.0, 5.0) == 1.3868163
+    let s = LegacyRandomSource.new(-99)
+    assert Mth.normal(mut s, 10.0, 2.0) == 9.622026
+    
+    let s = LegacyRandomSource.new(0)
+    assert s.next_int_bounded(10) == 0
+    let s2 = LegacyRandomSource.new(0)
+    assert s2.next_int_between_inclusive(3, 8) == 3
+    let s3 = LegacyRandomSource.new(0)
+    assert s3.next_float() == 0.73096776
+    let s4 = LegacyRandomSource.new(0)
+    assert s4.next_double() == 0.7309677600860596
+    let s5 = LegacyRandomSource.new(0)
+    assert s5.next_gaussian() == 0.802533092405128
+    let s6 = LegacyRandomSource.new(0)
+    assert s6.next_boolean() == true
+    let s7 = LegacyRandomSource.new(0)
+    assert s7.next_long() == -4962768465676381896
+    let s8 = LegacyRandomSource.new(0)
+    assert s8.next_bits(17) == 95809
+    
+    let s = LegacyRandomSource.new(777)
+    assert s.next_int_bounded(10) == 0
+    let s2 = LegacyRandomSource.new(777)
+    assert s2.next_int_between_inclusive(3, 8) == 7
+    let s3 = LegacyRandomSource.new(777)
+    assert s3.next_float() == 0.7072287
+    let s4 = LegacyRandomSource.new(777)
+    assert s4.next_double() == 0.7072287201881409
+    let s5 = LegacyRandomSource.new(777)
+    assert s5.next_gaussian() == 0.5303749508417871
+    let s6 = LegacyRandomSource.new(777)
+    assert s6.next_boolean() == true
+    let s7 = LegacyRandomSource.new(777)
+    assert s7.next_long() == -5400676711371204147
+    let s8 = LegacyRandomSource.new(777)
+    assert s8.next_bits(17) == 92697
+}
+test "vec3: math matches java" {
+    let p = Vec3i.new(1, 2, 3)
+    assert Vec3.at_lower_corner_of(p) == Vec3.new(1.0, 2.0, 3.0)
+    assert Vec3.at_lower_corner_with_offset(p, 0.25, 0.5, 0.75) == Vec3.new(1.25, 2.5, 3.75)
+    assert Vec3.at_center_of(p) == Vec3.new(1.5, 2.5, 3.5)
+    assert Vec3.at_center_of_with_y(p, 4.25) == Vec3.new(1.5, 4.25, 3.5)
+    assert Vec3.at_bottom_center_of(p) == Vec3.new(1.5, 2.0, 3.5)
+    assert Vec3.up_from_bottom_center_of(p, 1.5) == Vec3.new(1.5, 3.5, 3.5)
+    assert Vec3.new_from_vec3i(p) == Vec3.new(1.0, 2.0, 3.0)
+    let a = Vec3.new(1.0, 2.0, 3.0)
+    let b = Vec3.new(4.0, 5.0, 6.0)
+    assert Vec3.dot(a, b) == 32.0
+    assert Vec3.cross(a, b) == Vec3.new(-3.0, 6.0, -3.0)
+    assert Vec3.cross(Vec3.new(1.0, 0.0, 0.0), Vec3.new(0.0, 1.0, 0.0)) == Vec3.new(0.0, 0.0, 1.0)
+    assert a.add(b) == Vec3.new(5.0, 7.0, 9.0)
+    assert a.add_uniform(10.0) == Vec3.new(11.0, 12.0, 13.0)
+    assert a.add_xyz(0.5, 1.5, 2.5) == Vec3.new(1.5, 3.5, 5.5)
+    assert b.subtract(a) == Vec3.new(3.0, 3.0, 3.0)
+    assert a.subtract_uniform(1.0) == Vec3.new(0.0, 1.0, 2.0)
+    assert a.subtract_xyz(0.5, 1.0, 1.5) == Vec3.new(0.5, 1.0, 1.5)
+    assert a.multiply(b) == Vec3.new(4.0, 10.0, 18.0)
+    assert a.scale(2.5) == Vec3.new(2.5, 5.0, 7.5)
+    assert a.reverse() == Vec3.new(-1.0, -2.0, -3.0)
+    assert Vec3.new(1.0, 2.0, 3.0).horizontal() == Vec3.new(1.0, 0.0, 3.0)
+    assert Vec3.vector_to(a, b) == Vec3.new(3.0, 3.0, 3.0)
+    assert Vec3.normalize(Vec3.new(3.0, 4.0, 0.0)) == Vec3.new(0.6, 0.8, 0.0)
+    assert Vec3.normalize(Vec3.new(-1.0, -2.0, 2.0)) == Vec3.new(-0.3333333333333333, -0.6666666666666666, 0.6666666666666666)
+    assert Vec3.normalize(Vec3.ZERO) == Vec3.ZERO
+    assert Vec3.normalize(Vec3.new(1.0E-6, 0.0, 0.0)) == Vec3.ZERO
+    assert Vec3.new(0.0, 0.0, 0.0).distance_to(Vec3.new(3.0, 4.0, 12.0)) == 13.0
+    assert Vec3.new(0.0, 0.0, 0.0).distance_to_sqr(Vec3.new(3.0, 4.0, 12.0)) == 169.0
+    assert Vec3.new(0.0, 0.0, 0.0).distance_to_sqr_xyz(1.0, 2.0, 2.0) == 9.0
+    assert Vec3.new(0.0, 0.0, 0.0).closer_than(Vec3.new(3.0, 4.0, 0.0), 5.1)
+    assert !Vec3.new(0.0, 0.0, 0.0).closer_than(Vec3.new(3.0, 4.0, 0.0), 5.0)
+    assert Vec3.new(0.0, 0.0, 0.0).closer_than_split(Vec3.new(3.0, 4.0, 0.0), 3.1, 5.0)
+    assert !Vec3.new(0.0, 0.0, 0.0).closer_than_split(Vec3.new(3.0, 4.0, 0.0), 3.0, 5.0)
+    assert !Vec3.new(0.0, 0.0, 0.0).closer_than_split(Vec3.new(0.0, 6.0, 0.0), 5.0, 5.0)
+    assert Vec3.new(3.0, 4.0, 12.0).length() == 13.0
+    assert Vec3.new(3.0, 4.0, 12.0).length_sqr() == 169.0
+    assert Vec3.new(3.0, 4.0, 12.0).horizontal_distance() == 12.36931687685298
+    assert Vec3.new(3.0, 4.0, 12.0).horizontal_distance_sqr() == 153.0
+    assert Vec3.new(0.0, 0.0, 0.0).lerp(Vec3.new(2.0, 4.0, 6.0), 0.25) == Vec3.new(0.5, 1.0, 1.5)
+    assert Vec3.new(1.0, 2.0, 3.0).lerp(Vec3.new(5.0, 6.0, 7.0), 0.0) == Vec3.new(1.0, 2.0, 3.0)
+    assert Vec3.new(1.0, 2.0, 3.0).lerp(Vec3.new(5.0, 6.0, 7.0), 1.0) == Vec3.new(5.0, 6.0, 7.0)
+    assert Vec3.new(1.0, 2.0, 3.0).rotate_clockwise_90() == Vec3.new(-3.0, 2.0, 1.0)
+    assert Vec3.new(2.0, 3.0, 4.0).projected_on(Vec3.new(1.0, 1.0, 1.0)) == Vec3.new(3.0, 3.0, 3.0)
+    assert Vec3.new(1.0, 0.0, 0.0).projected_on(Vec3.new(0.0, 0.0, 2.0)) == Vec3.new(0.0, 0.0, 0.0)
+    assert Vec3.new(1.0, 2.0, 3.0).projected_on(Vec3.ZERO) == Vec3.ZERO
+    assert Vec3.new(1.0, 2.0, 3.0).is_finite()
+    assert !Vec3.new(std.f64.INFINITY, 0.0, 0.0).is_finite()
+}
+test "vec3: rotations use the quantized table" {
+    let v = Vec3.new(0.0, 1.0, 0.0)
+    let r = v.x_rot(0.7)
+    assert r.x == 0.0
+    assert r.y == 0.7648585438728333
+    assert r.z == -0.6441982388496399
+    let v2 = Vec3.new(1.0, 0.0, 0.0)
+    let r2 = v2.y_rot(0.7)
+    assert r2.x == 0.7648585438728333
+    assert r2.y == 0.0
+    assert r2.z == -0.6441982388496399
+    let v3 = Vec3.new(1.0, 0.0, 0.0)
+    let r3 = v3.z_rot(0.7)
+    assert r3.x == 0.7648585438728333
+    assert r3.y == -0.6441982388496399
+    assert r3.z == 0.0
+    let v = Vec3.new(0.0, 1.0, 0.0)
+    let r = v.x_rot(-0.7)
+    assert r.x == 0.0
+    assert r.y == 0.7648585438728333
+    assert r.z == 0.6441982388496399
+    let v2 = Vec3.new(1.0, 0.0, 0.0)
+    let r2 = v2.y_rot(-0.7)
+    assert r2.x == 0.7648585438728333
+    assert r2.y == 0.0
+    assert r2.z == 0.6441982388496399
+    let v3 = Vec3.new(1.0, 0.0, 0.0)
+    let r3 = v3.z_rot(-0.7)
+    assert r3.x == 0.7648585438728333
+    assert r3.y == 0.6441982388496399
+    assert r3.z == 0.0
+    let v = Vec3.new(0.0, 1.0, 0.0)
+    let r = v.x_rot(1.5707964)
+    assert r.x == 0.0
+    assert r.y == 0.0
+    assert r.z == -1.0
+    let v2 = Vec3.new(1.0, 0.0, 0.0)
+    let r2 = v2.y_rot(1.5707964)
+    assert r2.x == 0.0
+    assert r2.y == 0.0
+    assert r2.z == -1.0
+    let v3 = Vec3.new(1.0, 0.0, 0.0)
+    let r3 = v3.z_rot(1.5707964)
+    assert r3.x == 0.0
+    assert r3.y == -1.0
+    assert r3.z == 0.0
+    let v = Vec3.new(0.0, 1.0, 0.0)
+    let r = v.x_rot(3.1415927)
+    assert r.x == 0.0
+    assert r.y == -1.0
+    assert r.z == -0.0
+    let v2 = Vec3.new(1.0, 0.0, 0.0)
+    let r2 = v2.y_rot(3.1415927)
+    assert r2.x == -1.0
+    assert r2.y == 0.0
+    assert r2.z == -0.0
+    let v3 = Vec3.new(1.0, 0.0, 0.0)
+    let r3 = v3.z_rot(3.1415927)
+    assert r3.x == -1.0
+    assert r3.y == -0.0
+    assert r3.z == 0.0
+    let v = Vec3.new(0.0, 1.0, 0.0)
+    let r = v.x_rot(2.0)
+    assert r.x == 0.0
+    assert r.y == -0.4161680340766907
+    assert r.z == -0.909287691116333
+    let v2 = Vec3.new(1.0, 0.0, 0.0)
+    let r2 = v2.y_rot(2.0)
+    assert r2.x == -0.4161680340766907
+    assert r2.y == 0.0
+    assert r2.z == -0.909287691116333
+    let v3 = Vec3.new(1.0, 0.0, 0.0)
+    let r3 = v3.z_rot(2.0)
+    assert r3.x == -0.4161680340766907
+    assert r3.y == -0.909287691116333
+    assert r3.z == 0.0
+}
+test "vec3: direction from rotation and back" {
+    let d = Vec3.direction_from_rotation_xy(0.0, 0.0)
+    assert d.x == 0.0
+    assert d.y == 0.0
+    assert d.z == 1.0
+    let d2 = Vec3.direction_from_rotation(Vec2.new(0.0, 0.0))
+    assert d2 == d
+    let d = Vec3.direction_from_rotation_xy(90.0, 45.0)
+    assert d.x == -0.0
+    assert d.y == -1.0
+    assert d.z == 0.0
+    let d2 = Vec3.direction_from_rotation(Vec2.new(90.0, 45.0))
+    assert d2 == d
+    let d = Vec3.direction_from_rotation_xy(-90.0, -45.0)
+    assert d.x == 0.0
+    assert d.y == 1.0
+    assert d.z == 0.0
+    let d2 = Vec3.direction_from_rotation(Vec2.new(-90.0, -45.0))
+    assert d2 == d
+    let d = Vec3.direction_from_rotation_xy(45.0, 135.0)
+    assert d.x == -0.4999999701976776
+    assert d.y == -0.7071067690849304
+    assert d.z == -0.4999999701976776
+    let d2 = Vec3.direction_from_rotation(Vec2.new(45.0, 135.0))
+    assert d2 == d
+    let d = Vec3.direction_from_rotation_xy(0.0, 180.0)
+    assert d.x == 0.0
+    assert d.y == 0.0
+    assert d.z == -1.0
+    let d2 = Vec3.direction_from_rotation(Vec2.new(0.0, 180.0))
+    assert d2 == d
+    let d = Vec3.direction_from_rotation_xy(30.0, -60.0)
+    assert d.x == 0.7500276565551758
+    assert d.y == -0.49997231364250183
+    assert d.z == 0.4329966902732849
+    let d2 = Vec3.direction_from_rotation(Vec2.new(30.0, -60.0))
+    assert d2 == d
+    let d = Vec3.direction_from_rotation_xy(180.0, 0.0)
+    assert d.x == -0.0
+    assert d.y == -0.0
+    assert d.z == -1.0
+    let d2 = Vec3.direction_from_rotation(Vec2.new(180.0, 0.0))
+    assert d2 == d
+    let d = Vec3.direction_from_rotation_xy(-45.0, 90.0)
+    assert d.x == -0.7071067690849304
+    assert d.y == 0.7071067690849304
+    assert d.z == -0.0
+    let d2 = Vec3.direction_from_rotation(Vec2.new(-45.0, 90.0))
+    assert d2 == d
+    let r = Vec3.new(1.0, 0.0, 0.0).rotation()
+    assert r.x == -0.0
+    assert r.y == -90.0
+    let r = Vec3.new(0.0, 1.0, 0.0).rotation()
+    assert r.x == -90.0
+    assert r.y == -0.0
+    let r = Vec3.new(0.0, -1.0, 0.0).rotation()
+    assert r.x == 90.0
+    assert r.y == -0.0
+    let r = Vec3.new(1.0, 1.0, 0.0).rotation()
+    assert r.x == -45.0
+    assert r.y == -90.0
+    let r = Vec3.new(-1.0, 0.0, 1.0).rotation()
+    assert r.x == -0.0
+    assert r.y == 45.0
+    let r = Vec3.new(0.5, -0.5, 0.5).rotation()
+    assert r.x == 35.26439
+    assert r.y == -45.0
+    let r = Vec3.new(3.0, 4.0, 12.0).rotation()
+    assert r.x == -17.920212
+    assert r.y == -14.0362425
+    let r = Vec3.new(0.0, 0.0, 1.0).rotation()
+    assert r.x == -0.0
+    assert r.y == -0.0
+}
+test "vec3: offset_random matches java" {
+    let s = LegacyRandomSource.new(7)
+    let v = Vec3.new(1.0, 2.0, 3.0).offset_random(mut s, 2.0)
+    assert v.x == 1.4613980054855347
+    assert v.y == 2.2770752906799316
+    assert v.z == 3.4983391761779785
+    let s2 = LegacyRandomSource.new(7)
+    let v2 = Vec3.new(1.0, 2.0, 3.0).offset_random_xz(mut s2, 2.0)
+    assert v2.x == 1.4613980054855347
+    assert v2.y == 2.0
+    assert v2.z == 3.2770752906799316
+}
+test "vec2: math matches java" {
+    let a = Vec2.new(3.0, 4.0)
+    let b = Vec2.new(1.0, 2.0)
+    assert a.scale(2.0) == Vec2.new(6.0, 8.0)
+    assert a.dot(b) == 11.0
+    assert a.add(b) == Vec2.new(4.0, 6.0)
+    assert a.add_uniform(10.0) == Vec2.new(13.0, 14.0)
+    assert a.normalized() == Vec2.new(0.6, 0.8)
+    assert Vec2.new(1.0E-5, 0.0).normalized() == Vec2.ZERO
+    assert a.length() == 5.0
+    assert a.length_squared() == 25.0
+    assert a.distance_to_sqr(Vec2.new(0.0, 0.0)) == 25.0
+    assert a.negated() == Vec2.new(-3.0, -4.0)
+    let r = Vec2.new(1.0, 0.0).rotate(1.5707963267948966)
+    assert r.x == 0.0
+    assert r.y == 1.0
+    let r = Vec2.new(1.0, 0.0).rotate(0.7)
+    assert r.x == 0.76485854
+    assert r.y == 0.64419824
+    let r = Vec2.new(1.0, 0.0).rotate(-0.7)
+    assert r.x == 0.76485854
+    assert r.y == -0.64419824
+    let r = Vec2.new(1.0, 0.0).rotate(3.141592653589793)
+    assert r.x == -1.0
+    assert r.y == 0.0
+    let r = Vec2.new(1.0, 0.0).rotate(2.0)
+    assert r.x == -0.41616803
+    assert r.y == 0.9092877
+}
+test "vec3i: hash and compare order match java" {
+    assert Vec3i.new(1, 2, 3).hash_code() == 2946
+    assert Vec3i.ZERO.hash_code() == 0
+    assert Vec3i.new(-1, -2, -3).hash_code() == -2946
+    assert Vec3i.new_from(Vec3.new(1.7, -1.7, 2.0)) == Vec3i.new(1, -1, 2)
+    assert Vec3i.new(0, 1, 0).cmp(Vec3i.new(0, 0, 1)) == std.Ordering.Greater
+    assert Vec3i.new(0, 0, 1).cmp(Vec3i.new(0, 1, 0)) == std.Ordering.Less
+    assert Vec3i.new(0, 0, 1).cmp(Vec3i.new(0, 0, 2)) == std.Ordering.Less
+    assert Vec3i.new(0, 0, 2).cmp(Vec3i.new(0, 0, 1)) == std.Ordering.Greater
+    assert Vec3i.new(2, 0, 0).cmp(Vec3i.new(1, 0, 0)) == std.Ordering.Greater
+    assert Vec3i.new(1, 1, 1).cmp(Vec3i.new(1, 1, 1)) == std.Ordering.Equal
+}
+test "vec3: lerp_vec3, get_seed_vec3i and rotation_around_axis" {
+    assert Mth.lerp_vec3(0.25, Vec3.new(0.0, 10.0, 20.0), Vec3.new(4.0, 20.0, 0.0)) == Vec3.new(1.0, 12.5, 15.0)
+    assert Mth.get_seed_vec3i(Vec3i.new(100, -200, 300)) == 66696500008790
+    let q0 = Quaternionf.new()
+    let q = Quaternionf.set(mut q0, 0.0, 0.0, 2.0, 0.0)
+    let r0 = Quaternionf.new()
+    let r = Mth.rotation_around_axis(Vec3f.new(0.0, 0.0, 1.0), q, mut r0)
+    assert r.x == 0.0
+    assert r.y == 0.0
+    assert r.z == 1.0
+    assert r.w == 0.0
+    let q1 = Quaternionf.new()
+    let q2 = Quaternionf.set(mut q1, 0.0, 1.0, 0.0, 0.0)
+    let r1 = Quaternionf.new()
+    let r2 = Mth.rotation_around_axis(Vec3f.new(0.0, 1.0, 0.0), q2, mut r1)
+    assert r2.y == 1.0
+    assert r2.x == 0.0
+    assert r2.z == 0.0
+    assert r2.w == 0.0
+    let q4 = Quaternionf.new()
+    let q3 = Quaternionf.set(mut q4, 3.0, 0.0, 0.0, 4.0)
+    let r4 = Quaternionf.new()
+    let r3 = Mth.rotation_around_axis(Vec3f.new(1.0, 0.0, 0.0), q3, mut r4)
+    assert r3.x == 0.6
+    assert r3.y == 0.0
+    assert r3.z == 0.0
+    assert r3.w == 0.8
+}
+test "hash: string hash code matches java" {
+    assert string_hash_code("") == 0
+    assert string_hash_code("a") == 97
+    assert string_hash_code("hello") == 99162322
+    assert string_hash_code("World") == 83766130
+    assert string_hash_code("The quick brown fox jumps over the lazy dog") == -609428141
+    assert string_hash_code("😀") == 1772899
+    assert string_hash_code("éø") == 7471
+    assert string_hash_code("Lorem ipsum dolor sit amet") == -1934610978
+    assert string_hash_code("minecraft") == 695073197
+    assert string_hash_code("A") == 65
+}
+test "codec: varint matches java" {
+    let w = std.bytes.Writer.new()
+    var_int_encode(0, mut w)
+    assert w.view_of() == [0x00]
+    let r = std.bytes.Reader.new([0x00])
+    assert var_int_decode(mut r) == .Some(0)
+    let w = std.bytes.Writer.new()
+    var_int_encode(1, mut w)
+    assert w.view_of() == [0x01]
+    let r = std.bytes.Reader.new([0x01])
+    assert var_int_decode(mut r) == .Some(1)
+    let w = std.bytes.Writer.new()
+    var_int_encode(-1, mut w)
+    assert w.view_of() == [0xFF, 0xFF, 0xFF, 0xFF, 0x0F]
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0x0F])
+    assert var_int_decode(mut r) == .Some(-1)
+    let w = std.bytes.Writer.new()
+    var_int_encode(127, mut w)
+    assert w.view_of() == [0x7F]
+    let r = std.bytes.Reader.new([0x7F])
+    assert var_int_decode(mut r) == .Some(127)
+    let w = std.bytes.Writer.new()
+    var_int_encode(128, mut w)
+    assert w.view_of() == [0x80, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x01])
+    assert var_int_decode(mut r) == .Some(128)
+    let w = std.bytes.Writer.new()
+    var_int_encode(255, mut w)
+    assert w.view_of() == [0xFF, 0x01]
+    let r = std.bytes.Reader.new([0xFF, 0x01])
+    assert var_int_decode(mut r) == .Some(255)
+    let w = std.bytes.Writer.new()
+    var_int_encode(16383, mut w)
+    assert w.view_of() == [0xFF, 0x7F]
+    let r = std.bytes.Reader.new([0xFF, 0x7F])
+    assert var_int_decode(mut r) == .Some(16383)
+    let w = std.bytes.Writer.new()
+    var_int_encode(16384, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x01])
+    assert var_int_decode(mut r) == .Some(16384)
+    let w = std.bytes.Writer.new()
+    var_int_encode(2097151, mut w)
+    assert w.view_of() == [0xFF, 0xFF, 0x7F]
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0x7F])
+    assert var_int_decode(mut r) == .Some(2097151)
+    let w = std.bytes.Writer.new()
+    var_int_encode(-2097152, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x80, 0xFF, 0x0F]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x80, 0xFF, 0x0F])
+    assert var_int_decode(mut r) == .Some(-2097152)
+    let w = std.bytes.Writer.new()
+    var_int_encode(1000000, mut w)
+    assert w.view_of() == [0xC0, 0x84, 0x3D]
+    let r = std.bytes.Reader.new([0xC0, 0x84, 0x3D])
+    assert var_int_decode(mut r) == .Some(1000000)
+    let w = std.bytes.Writer.new()
+    var_int_encode(2147483647, mut w)
+    assert w.view_of() == [0xFF, 0xFF, 0xFF, 0xFF, 0x07]
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0x07])
+    assert var_int_decode(mut r) == .Some(2147483647)
+    let w = std.bytes.Writer.new()
+    var_int_encode(-2147483648, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x80, 0x80, 0x08]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x80, 0x80, 0x08])
+    assert var_int_decode(mut r) == .Some(-2147483648)
+    // six bytes is too many
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F])
+    assert var_int_decode(mut r) == .None
+    let r2 = std.bytes.Reader.new([])
+    assert var_int_decode(mut r2) == .None
+}
+test "codec: varlong matches java" {
+    let w = std.bytes.Writer.new()
+    var_long_encode(0, mut w)
+    assert w.view_of() == [0x00]
+    let r = std.bytes.Reader.new([0x00])
+    assert var_long_decode(mut r) == .Some(0)
+    let w = std.bytes.Writer.new()
+    var_long_encode(1, mut w)
+    assert w.view_of() == [0x01]
+    let r = std.bytes.Reader.new([0x01])
+    assert var_long_decode(mut r) == .Some(1)
+    let w = std.bytes.Writer.new()
+    var_long_encode(-1, mut w)
+    assert w.view_of() == [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])
+    assert var_long_decode(mut r) == .Some(-1)
+    let w = std.bytes.Writer.new()
+    var_long_encode(127, mut w)
+    assert w.view_of() == [0x7F]
+    let r = std.bytes.Reader.new([0x7F])
+    assert var_long_decode(mut r) == .Some(127)
+    let w = std.bytes.Writer.new()
+    var_long_encode(128, mut w)
+    assert w.view_of() == [0x80, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x01])
+    assert var_long_decode(mut r) == .Some(128)
+    let w = std.bytes.Writer.new()
+    var_long_encode(16383, mut w)
+    assert w.view_of() == [0xFF, 0x7F]
+    let r = std.bytes.Reader.new([0xFF, 0x7F])
+    assert var_long_decode(mut r) == .Some(16383)
+    let w = std.bytes.Writer.new()
+    var_long_encode(16384, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x01])
+    assert var_long_decode(mut r) == .Some(16384)
+    let w = std.bytes.Writer.new()
+    var_long_encode(2147483648, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x80, 0x80, 0x08]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x80, 0x80, 0x08])
+    assert var_long_decode(mut r) == .Some(2147483648)
+    let w = std.bytes.Writer.new()
+    var_long_encode(-2147483648, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x80, 0x80, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x80, 0x80, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])
+    assert var_long_decode(mut r) == .Some(-2147483648)
+    let w = std.bytes.Writer.new()
+    var_long_encode(4398046511103, mut w)
+    assert w.view_of() == [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F])
+    assert var_long_decode(mut r) == .Some(4398046511103)
+    let w = std.bytes.Writer.new()
+    var_long_encode(-4398046511104, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xFF, 0xFF, 0xFF, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xFF, 0xFF, 0xFF, 0x01])
+    assert var_long_decode(mut r) == .Some(-4398046511104)
+    let w = std.bytes.Writer.new()
+    var_long_encode(1099511627775, mut w)
+    assert w.view_of() == [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F]
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F])
+    assert var_long_decode(mut r) == .Some(1099511627775)
+    let w = std.bytes.Writer.new()
+    var_long_encode(-1099511627776, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x80, 0x80, 0x80, 0xE0, 0xFF, 0xFF, 0xFF, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x80, 0x80, 0x80, 0xE0, 0xFF, 0xFF, 0xFF, 0x01])
+    assert var_long_decode(mut r) == .Some(-1099511627776)
+    let w = std.bytes.Writer.new()
+    var_long_encode(9223372036854775807, mut w)
+    assert w.view_of() == [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F])
+    assert var_long_decode(mut r) == .Some(9223372036854775807)
+    let w = std.bytes.Writer.new()
+    var_long_encode(-9223372036854775808, mut w)
+    assert w.view_of() == [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01]
+    let r = std.bytes.Reader.new([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01])
+    assert var_long_decode(mut r) == .Some(-9223372036854775808)
+    // eleven bytes is too many
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])
+    assert var_long_decode(mut r) == .None
+}
+test "codec: utf8 strings match java" {
+    let w = std.bytes.Writer.new()
+    utf8_string_encode("hello", 32767, mut w)
+    assert w.view_of() == [0x05, 0x68, 0x65, 0x6C, 0x6C, 0x6F]
+    let r = std.bytes.Reader.new([0x05, 0x68, 0x65, 0x6C, 0x6C, 0x6F])
+    assert utf8_string_decode(mut r, 32767) == .Some("hello")
+    let w = std.bytes.Writer.new()
+    utf8_string_encode("héllo€", 32767, mut w)
+    assert w.view_of() == [0x09, 0x68, 0xC3, 0xA9, 0x6C, 0x6C, 0x6F, 0xE2, 0x82, 0xAC]
+    let r = std.bytes.Reader.new([0x09, 0x68, 0xC3, 0xA9, 0x6C, 0x6C, 0x6F, 0xE2, 0x82, 0xAC])
+    assert utf8_string_decode(mut r, 32767) == .Some("héllo€")
+    let w = std.bytes.Writer.new()
+    utf8_string_encode("😀", 32767, mut w)
+    assert w.view_of() == [0x04, 0xF0, 0x9F, 0x98, 0x80]
+    let r = std.bytes.Reader.new([0x04, 0xF0, 0x9F, 0x98, 0x80])
+    assert utf8_string_decode(mut r, 32767) == .Some("😀")
+    let w = std.bytes.Writer.new()
+    utf8_string_encode("minecraft €", 32767, mut w)
+    assert w.view_of() == [0x0D, 0x6D, 0x69, 0x6E, 0x65, 0x63, 0x72, 0x61, 0x66, 0x74, 0x20, 0xE2, 0x82, 0xAC]
+    let r = std.bytes.Reader.new([0x0D, 0x6D, 0x69, 0x6E, 0x65, 0x63, 0x72, 0x61, 0x66, 0x74, 0x20, 0xE2, 0x82, 0xAC])
+    assert utf8_string_decode(mut r, 32767) == .Some("minecraft €")
+    let w = std.bytes.Writer.new()
+    utf8_string_encode("", 32767, mut w)
+    assert w.view_of() == [0x00]
+    let r = std.bytes.Reader.new([0x00])
+    assert utf8_string_decode(mut r, 32767) == .Some("")
+    // negative declared length
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF, 0x0F])
+    assert utf8_string_decode(mut r, 32767) == .None
+    // truncated body
+    let r2 = std.bytes.Reader.new([0x05, 0x68, 0x65])
+    assert utf8_string_decode(mut r2, 32767) == .None
+    // declared length over 3 * max
+    let r3 = std.bytes.Reader.new([0x05, 0x68, 0x65, 0x6C, 0x6C, 0x6F])
+    assert utf8_string_decode(mut r3, 1) == .None
+    // utf16 length over max
+    let r4 = std.bytes.Reader.new([0x04, 0xF0, 0x9F, 0x98, 0x80])
+    assert utf8_string_decode(mut r4, 1) == .None
+    let r5 = std.bytes.Reader.new([0x04, 0xF0, 0x9F, 0x98, 0x80])
+    assert utf8_string_decode(mut r5, 2) == .Some("\u{1F600}")
+}
+test "codec: byte and long arrays match friendlybytebuf" {
+    let w = std.bytes.Writer.new()
+    byte_array_encode([1, 2, 3], mut w)
+    assert w.view_of() == [0x03, 0x01, 0x02, 0x03]
+    let r = std.bytes.Reader.new([0x03, 0x01, 0x02, 0x03])
+    assert byte_array_decode(mut r) == .Some([1, 2, 3])
+    let r2 = std.bytes.Reader.new([0x05, 0x01, 0x02])
+    assert byte_array_decode(mut r2) == .None
+    let w2 = std.bytes.Writer.new()
+    long_array_encode([1, -1], mut w2)
+    assert w2.view_of() == [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+    let r3 = std.bytes.Reader.new([0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
+    assert long_array_decode(mut r3) == .Some([1, -1])
+    let r4 = std.bytes.Reader.new([0x02, 0x00, 0x00])
+    assert long_array_decode(mut r4) == .None
+}
+test "codec: fixed-width primitives are big-endian" {
+    let r = std.bytes.Reader.new([0x01])
+    assert bool_decode(mut r) == .Some(true)
+    let r = std.bytes.Reader.new([0x00])
+    assert bool_decode(mut r) == .Some(false)
+    let r = std.bytes.Reader.new([0xFF])
+    assert i8_decode(mut r) == .Some(-1)
+    let r = std.bytes.Reader.new([0xFF, 0xFE])
+    assert i16_decode(mut r) == .Some(-2)
+    let r = std.bytes.Reader.new([0xFF, 0xFF, 0xFF, 0xFF])
+    assert i32_decode(mut r) == .Some(-1)
+    let r = std.bytes.Reader.new([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01])
+    assert i64_decode(mut r) == .Some(1)
+    let r = std.bytes.Reader.new([0x3F, 0x80, 0x00, 0x00])
+    assert f32_decode(mut r) == .Some(1.0)
+    let r = std.bytes.Reader.new([0xC0, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+    assert f64_decode(mut r) == .Some(-2.5)
+    // truncated input yields None
+    let r = std.bytes.Reader.new([0x3F, 0x80])
+    assert f32_decode(mut r) == .None
+    // non-zero bytes decode as true
+    let r2 = std.bytes.Reader.new([0x02])
+    assert bool_decode(mut r2) == .Some(true)
+}
+test "codec: rotation byte and optional varint" {
+    let w = std.bytes.Writer.new()
+    rotation_byte_encode(90.0, mut w)
+    assert w.view_of() == [0x40]
+    let r = std.bytes.Reader.new([0x40])
+    assert rotation_byte_decode(mut r) == .Some(90.0)
+    let w = std.bytes.Writer.new()
+    rotation_byte_encode(45.0, mut w)
+    assert w.view_of() == [0x20]
+    let r = std.bytes.Reader.new([0x20])
+    assert rotation_byte_decode(mut r) == .Some(45.0)
+    let w = std.bytes.Writer.new()
+    rotation_byte_encode(-1.0, mut w)
+    assert w.view_of() == [0xFF]
+    let r = std.bytes.Reader.new([0xFF])
+    assert rotation_byte_decode(mut r) == .Some(-1.40625)
+    let w = std.bytes.Writer.new()
+    rotation_byte_encode(359.0, mut w)
+    assert w.view_of() == [0xFF]
+    let r = std.bytes.Reader.new([0xFF])
+    assert rotation_byte_decode(mut r) == .Some(-1.40625)
+    let w = std.bytes.Writer.new()
+    rotation_byte_encode(0.0, mut w)
+    assert w.view_of() == [0x00]
+    let r = std.bytes.Reader.new([0x00])
+    assert rotation_byte_decode(mut r) == .Some(0.0)
+    let w = std.bytes.Writer.new()
+    rotation_byte_encode(180.0, mut w)
+    assert w.view_of() == [0x80]
+    let r = std.bytes.Reader.new([0x80])
+    assert rotation_byte_decode(mut r) == .Some(-180.0)
+    // OPTIONAL_VAR_INT: 0 means absent, otherwise value + 1
+    let w = std.bytes.Writer.new()
+    optional_var_int_encode(.None, mut w)
+    assert w.view_of() == [0x00]
+    let w2 = std.bytes.Writer.new()
+    optional_var_int_encode(.Some(5), mut w2)
+    assert w2.view_of() == [0x06]
+    let w3 = std.bytes.Writer.new()
+    optional_var_int_encode(.Some(0), mut w3)
+    assert w3.view_of() == [0x01]
+    // the reference quirk: Some(-1) shifts to 0 and decodes as None
+    let w4 = std.bytes.Writer.new()
+    optional_var_int_encode(.Some(-1), mut w4)
+    assert w4.view_of() == [0x00]
+    let r = std.bytes.Reader.new([0x00])
+    assert optional_var_int_decode(mut r) == .Some(.None)
+    let r2 = std.bytes.Reader.new([0x06])
+    assert optional_var_int_decode(mut r2) == .Some(.Some(5))
+    let r3 = std.bytes.Reader.new([])
+    assert optional_var_int_decode(mut r3) == .None
+}
+test "codec: vec3 stream codec is three big-endian doubles" {
+    let c = Vec3.stream_codec()
+    let e = c.encode
+    let w = std.bytes.Writer.new()
+    e(Vec3.new(1.5, -2.25, 3.0), mut w)
+    assert w.view_of() == [0x3F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    let r = std.bytes.Reader.new(w.view_of())
+    assert vec3_decode(mut r) == .Some(Vec3.new(1.5, -2.25, 3.0))
+    // truncated input yields None
+    let r2 = std.bytes.Reader.new([0x3F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+    assert vec3_decode(mut r2) == .None
+    let r3 = std.bytes.Reader.new([])
+    assert vec3_decode(mut r3) == .None
+    // plain encode matches the struct field
+    let w2 = std.bytes.Writer.new()
+    vec3_encode(Vec3.new(1.5, -2.25, 3.0), mut w2)
+    assert w2.view_of() == w.view_of()
+}

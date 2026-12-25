@@ -1,0 +1,631 @@
+namespace minecraft.util
+
+// Port of the JOML math types the game uses: org.joml.Vector3f, Quaternionf and
+// Matrix4f (JOML 1.10.x sources, verified against the vanilla call sites in
+// Mth, Vec3, Direction, BlockMath and Entity).
+//
+// Conventions carried over from JOML:
+//  - Matrix4f fields are named mXY where X is the COLUMN and Y the ROW (JOML's
+//    naming), so translation lives in m30/m31/m32 and the identity in
+//    m00/m11/m22/m33.
+//  - Transformations post-multiply: `m.mul(r)` makes M*R, `m.translate(...)`
+//    appends a translation, and quaternion `mul`/`rotate_*` right-multiply.
+//  - `rotation_x/y/z` on Quaternionf and Matrix4f SET the value to a pure
+//    rotation; `rotate_x/y/z` on Quaternionf post-multiply onto the current
+//    value. Matrix4f rotation angles are RADIANS (as in the linked JOML).
+//  - In-place methods take `mut` and return the value; Blood has no reference
+//    semantics, so callers rebind: `m = m.translate(1.0, 0.0, 0.0)`.
+//
+// Deviations from JOML (documented, deliberate):
+//  - Trig uses std.f32 sin/cos/tan directly instead of JOML's double-precision
+//    round-trips and cosFromSin; results can differ by an ulp.
+//  - The `properties` fast-path flags are not ported; every operation runs the
+//    generic formula, which produces identical values.
+//  - transformNormal/mulNormal and decompose do not exist on Matrix4f in the
+//    linked JOML; vanilla's PoseStack.Pose has its own transformNormal, which
+//    belongs to the rendering module. lookAt is likewise deferred.
+
+// JOML's Math.sqrt(float) is (float) Math.sqrt and Math.tan(float) is
+// (float) Math.tan: double-precision results rounded back to float. Mirrored
+// here so these paths are bit-identical to the linked JOML; the deliberate
+// trig deviations (sin/cos/cosFromSin) are noted in the header.
+priv fn joml_sqrt(x: f32) -> f32 { std.f64.sqrt(x.to_f64()).to_f32() }
+priv fn joml_tan(x: f32) -> f32 { std.f64.tan(x.to_f64()).to_f32() }
+
+// == Vec3f ========================================================================
+
+@derive(Copy, Eq)
+pub struct Vec3f {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+pub fn Vec3f.new(x: f32, y: f32, z: f32) -> Vec3f { Vec3f { x, y, z } }
+
+pub fn Vec3f.zero() -> Vec3f { Vec3f { x: 0.0, y: 0.0, z: 0.0 } }
+
+pub fn Vec3f.set(mut v: Vec3f, x: f32, y: f32, z: f32) -> Vec3f {
+    v.x = x
+    v.y = y
+    v.z = z
+    v
+}
+
+pub fn Vec3f.copy_from(_v: Vec3f, s: Vec3f) -> Vec3f { Vec3f { x: s.x, y: s.y, z: s.z } }
+
+pub fn Vec3f.add(mut v: Vec3f, o: Vec3f) -> Vec3f {
+    v.x = v.x + o.x
+    v.y = v.y + o.y
+    v.z = v.z + o.z
+    v
+}
+
+pub fn Vec3f.add_xyz(mut v: Vec3f, x: f32, y: f32, z: f32) -> Vec3f {
+    v.x = v.x + x
+    v.y = v.y + y
+    v.z = v.z + z
+    v
+}
+
+pub fn Vec3f.subtract(mut v: Vec3f, o: Vec3f) -> Vec3f {
+    v.x = v.x - o.x
+    v.y = v.y - o.y
+    v.z = v.z - o.z
+    v
+}
+
+pub fn Vec3f.subtract_xyz(mut v: Vec3f, x: f32, y: f32, z: f32) -> Vec3f {
+    v.x = v.x - x
+    v.y = v.y - y
+    v.z = v.z - z
+    v
+}
+
+pub fn Vec3f.multiply(mut v: Vec3f, factor: f32) -> Vec3f {
+    v.x = v.x * factor
+    v.y = v.y * factor
+    v.z = v.z * factor
+    v
+}
+
+pub fn Vec3f.negate(mut v: Vec3f) -> Vec3f {
+    v.x = -v.x
+    v.y = -v.y
+    v.z = -v.z
+    v
+}
+
+pub fn Vec3f.dot(v: Vec3f, o: Vec3f) -> f32 { std.f32.fma(v.x, o.x, std.f32.fma(v.y, o.y, v.z * o.z)) }
+
+pub fn Vec3f.dot_xyz(v: Vec3f, x: f32, y: f32, z: f32) -> f32 {
+    std.f32.fma(v.x, x, std.f32.fma(v.y, y, v.z * z))
+}
+
+// In-place cross product, as JOML's cross(v).
+pub fn Vec3f.cross(mut v: Vec3f, o: Vec3f) -> Vec3f {
+    let rx = std.f32.fma(v.y, o.z, -v.z * o.y)
+    let ry = std.f32.fma(v.z, o.x, -v.x * o.z)
+    let rz = std.f32.fma(v.x, o.y, -v.y * o.x)
+    v.x = rx
+    v.y = ry
+    v.z = rz
+    v
+}
+
+pub fn Vec3f.cross_into(v: Vec3f, o: Vec3f, mut dest: Vec3f) -> Vec3f {
+    dest.x = std.f32.fma(v.y, o.z, -v.z * o.y)
+    dest.y = std.f32.fma(v.z, o.x, -v.x * o.z)
+    dest.z = std.f32.fma(v.x, o.y, -v.y * o.x)
+    dest
+}
+
+pub fn Vec3f.length(v: Vec3f) -> f32 { joml_sqrt(std.f32.fma(v.x, v.x, std.f32.fma(v.y, v.y, v.z * v.z))) }
+
+pub fn Vec3f.length_squared(v: Vec3f) -> f32 { std.f32.fma(v.x, v.x, std.f32.fma(v.y, v.y, v.z * v.z)) }
+
+pub fn Vec3f.normalize(mut v: Vec3f) -> Vec3f {
+    let scalar = 1.0 / joml_sqrt(std.f32.fma(v.x, v.x, std.f32.fma(v.y, v.y, v.z * v.z)))
+    v.x = v.x * scalar
+    v.y = v.y * scalar
+    v.z = v.z * scalar
+    v
+}
+
+pub fn Vec3f.distance(v: Vec3f, o: Vec3f) -> f32 {
+    joml_sqrt(std.f32.fma(o.x - v.x, o.x - v.x, std.f32.fma(o.y - v.y, o.y - v.y, (o.z - v.z) * (o.z - v.z))))
+}
+
+pub fn Vec3f.distance_squared(v: Vec3f, o: Vec3f) -> f32 {
+    std.f32.fma(o.x - v.x, o.x - v.x, std.f32.fma(o.y - v.y, o.y - v.y, (o.z - v.z) * (o.z - v.z)))
+}
+
+pub fn Vec3f.lerp(mut v: Vec3f, o: Vec3f, t: f32) -> Vec3f {
+    v.x = std.f32.fma(o.x - v.x, t, v.x)
+    v.y = std.f32.fma(o.y - v.y, t, v.y)
+    v.z = std.f32.fma(o.z - v.z, t, v.z)
+    v
+}
+
+// Bridges to the game's double-precision Vec3.
+pub fn Vec3f.from_vec3(v: Vec3) -> Vec3f { Vec3f.new(v.x.to_f32(), v.y.to_f32(), v.z.to_f32()) }
+pub fn Vec3f.to_vec3(v: Vec3f) -> Vec3 { Vec3.new(v.x.to_f64(), v.y.to_f64(), v.z.to_f64()) }
+
+impl std.Show for Vec3f {
+    // Reference toString: "(x, y, z)".
+    fn show(v: Vec3f, mut s: str) {
+        s.push("(")
+        s.push("${v.x}, ${v.y}, ${v.z})")
+    }
+}
+
+// == Quaternionf ==================================================================
+
+@derive(Copy, Eq)
+pub struct Quaternionf {
+    x: f32,
+    y: f32,
+    z: f32,
+    w: f32,
+}
+
+// Identity, as `new Quaternionf()`.
+pub fn Quaternionf.new() -> Quaternionf { Quaternionf { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+
+pub fn Quaternionf.set(mut q: Quaternionf, x: f32, y: f32, z: f32, w: f32) -> Quaternionf {
+    q.x = x
+    q.y = y
+    q.z = z
+    q.w = w
+    q
+}
+
+pub fn Quaternionf.copy_from(_q: Quaternionf, s: Quaternionf) -> Quaternionf {
+    Quaternionf { x: s.x, y: s.y, z: s.z, w: s.w }
+}
+
+pub fn Quaternionf.identity(mut q: Quaternionf) -> Quaternionf { Quaternionf.set(mut q, 0.0, 0.0, 0.0, 1.0) }
+
+// SET to a pure rotation about one axis (JOML rotationX/Y/Z semantics).
+pub fn Quaternionf.rotation_x(mut q: Quaternionf, angle: f32) -> Quaternionf {
+    let sin = std.f32.sin(angle * 0.5)
+    let cos = std.f32.cos(angle * 0.5)
+    Quaternionf.set(mut q, sin, 0.0, 0.0, cos)
+}
+
+pub fn Quaternionf.rotation_y(mut q: Quaternionf, angle: f32) -> Quaternionf {
+    let sin = std.f32.sin(angle * 0.5)
+    let cos = std.f32.cos(angle * 0.5)
+    Quaternionf.set(mut q, 0.0, sin, 0.0, cos)
+}
+
+pub fn Quaternionf.rotation_z(mut q: Quaternionf, angle: f32) -> Quaternionf {
+    let sin = std.f32.sin(angle * 0.5)
+    let cos = std.f32.cos(angle * 0.5)
+    Quaternionf.set(mut q, 0.0, 0.0, sin, cos)
+}
+
+// SET to the composed xyz euler rotation, as JOML rotationXYZ.
+pub fn Quaternionf.rotation_xyz(mut q: Quaternionf, angle_x: f32, angle_y: f32, angle_z: f32) -> Quaternionf {
+    let sx = std.f32.sin(angle_x * 0.5)
+    let cx = std.f32.cos(angle_x * 0.5)
+    let sy = std.f32.sin(angle_y * 0.5)
+    let cy = std.f32.cos(angle_y * 0.5)
+    let sz = std.f32.sin(angle_z * 0.5)
+    let cz = std.f32.cos(angle_z * 0.5)
+    let cycz = cy * cz
+    let sysz = sy * sz
+    let sycz = sy * cz
+    let cysz = cy * sz
+    q.w = cx * cycz - sx * sysz
+    q.x = sx * cycz + cx * sysz
+    q.y = cx * sycz - sx * cysz
+    q.z = cx * cysz + sx * sycz
+    q
+}
+
+// Post-multiply onto a rotation about one axis (JOML rotateX/Y/Z: Q * R).
+pub fn Quaternionf.rotate_x(mut q: Quaternionf, angle: f32) -> Quaternionf {
+    let sin = std.f32.sin(angle * 0.5)
+    let cos = std.f32.cos(angle * 0.5)
+    Quaternionf.set(mut q,
+        q.w * sin + q.x * cos,
+        q.y * cos + q.z * sin,
+        q.z * cos - q.y * sin,
+        q.w * cos - q.x * sin)
+}
+
+pub fn Quaternionf.rotate_y(mut q: Quaternionf, angle: f32) -> Quaternionf {
+    let sin = std.f32.sin(angle * 0.5)
+    let cos = std.f32.cos(angle * 0.5)
+    Quaternionf.set(mut q,
+        q.x * cos - q.z * sin,
+        q.w * sin + q.y * cos,
+        q.x * sin + q.z * cos,
+        q.w * cos - q.y * sin)
+}
+
+pub fn Quaternionf.rotate_z(mut q: Quaternionf, angle: f32) -> Quaternionf {
+    let sin = std.f32.sin(angle * 0.5)
+    let cos = std.f32.cos(angle * 0.5)
+    Quaternionf.set(mut q,
+        q.x * cos + q.y * sin,
+        q.y * cos - q.x * sin,
+        q.w * sin + q.z * cos,
+        q.w * cos - q.z * sin)
+}
+
+// Post-multiply by the composed xyz euler rotation, as JOML rotateXYZ (Q * R).
+pub fn Quaternionf.rotate_xyz(mut q: Quaternionf, angle_x: f32, angle_y: f32, angle_z: f32) -> Quaternionf {
+    let sx = std.f32.sin(angle_x * 0.5)
+    let cx = std.f32.cos(angle_x * 0.5)
+    let sy = std.f32.sin(angle_y * 0.5)
+    let cy = std.f32.cos(angle_y * 0.5)
+    let sz = std.f32.sin(angle_z * 0.5)
+    let cz = std.f32.cos(angle_z * 0.5)
+    let cycz = cy * cz
+    let sysz = sy * sz
+    let sycz = sy * cz
+    let cysz = cy * sz
+    let rw = cx * cycz - sx * sysz
+    let rx = sx * cycz + cx * sysz
+    let ry = cx * sycz - sx * cysz
+    let rz = cx * cysz + sx * sycz
+    // right-multiply
+    Quaternionf.set(mut q,
+        std.f32.fma(q.w, rx, std.f32.fma(q.x, rw, std.f32.fma(q.y, rz, -q.z * ry))),
+        std.f32.fma(q.w, ry, std.f32.fma(-q.x, rz, std.f32.fma(q.y, rw, q.z * rx))),
+        std.f32.fma(q.w, rz, std.f32.fma(q.x, ry, std.f32.fma(-q.y, rx, q.z * rw))),
+        std.f32.fma(q.w, rw, std.f32.fma(-q.x, rx, std.f32.fma(-q.y, ry, -q.z * rz))))
+}
+
+// Post-multiplication: this = this * o.
+pub fn Quaternionf.mul(mut q: Quaternionf, o: Quaternionf) -> Quaternionf {
+    Quaternionf.set(mut q,
+        std.f32.fma(q.w, o.x, std.f32.fma(q.x, o.w, std.f32.fma(q.y, o.z, -q.z * o.y))),
+        std.f32.fma(q.w, o.y, std.f32.fma(-q.x, o.z, std.f32.fma(q.y, o.w, q.z * o.x))),
+        std.f32.fma(q.w, o.z, std.f32.fma(q.x, o.y, std.f32.fma(-q.y, o.x, q.z * o.w))),
+        std.f32.fma(q.w, o.w, std.f32.fma(-q.x, o.x, std.f32.fma(-q.y, o.y, -q.z * o.z))))
+}
+
+pub fn Quaternionf.conjugate(mut q: Quaternionf) -> Quaternionf {
+    q.x = -q.x
+    q.y = -q.y
+    q.z = -q.z
+    q
+}
+
+pub fn Quaternionf.normalize(mut q: Quaternionf) -> Quaternionf {
+    let inv_norm = 1.0 / joml_sqrt(std.f32.fma(q.x, q.x, std.f32.fma(q.y, q.y, std.f32.fma(q.z, q.z, q.w * q.w))))
+    q.x = q.x * inv_norm
+    q.y = q.y * inv_norm
+    q.z = q.z * inv_norm
+    q.w = q.w * inv_norm
+    q
+}
+
+// Spherical interpolation, in place: this = slerp(this, target, alpha).
+pub fn Quaternionf.slerp(mut q: Quaternionf, target: Quaternionf, alpha: f32) -> Quaternionf {
+    let cosom = std.f32.fma(q.x, target.x, std.f32.fma(q.y, target.y, std.f32.fma(q.z, target.z, q.w * target.w)))
+    let abs_cosom = if cosom < 0.0 { -cosom } else { cosom }
+    let (scale0, scale1) = if 1.0 - abs_cosom > 1E-6 {
+        let sin_sqr = 1.0 - abs_cosom * abs_cosom
+        let sinom = 1.0 / std.f32.sqrt(sin_sqr)
+        let omega = std.f32.atan2(sin_sqr * sinom, abs_cosom)
+        (std.f32.sin((1.0 - alpha) * omega) * sinom, std.f32.sin(alpha * omega) * sinom)
+    } else {
+        (1.0 - alpha, alpha)
+    }
+    scale1 = if cosom >= 0.0 { scale1 } else { -scale1 }
+    q.x = std.f32.fma(scale0, q.x, scale1 * target.x)
+    q.y = std.f32.fma(scale0, q.y, scale1 * target.y)
+    q.z = std.f32.fma(scale0, q.z, scale1 * target.z)
+    q.w = std.f32.fma(scale0, q.w, scale1 * target.w)
+    q
+}
+
+impl std.Show for Quaternionf {
+    // Reference toString: "(x, y, z, w)".
+    fn show(q: Quaternionf, mut s: str) {
+        s.push("(")
+        s.push("${q.x}, ${q.y}, ${q.z}, ${q.w})")
+    }
+}
+
+// == Matrix4f =====================================================================
+
+@derive(Copy, Eq)
+pub struct Matrix4f {
+    m00: f32, m01: f32, m02: f32, m03: f32,
+    m10: f32, m11: f32, m12: f32, m13: f32,
+    m20: f32, m21: f32, m22: f32, m23: f32,
+    m30: f32, m31: f32, m32: f32, m33: f32,
+}
+
+// Identity, as `new Matrix4f()`.
+pub fn Matrix4f.new() -> Matrix4f {
+    Matrix4f {
+        m00: 1.0, m01: 0.0, m02: 0.0, m03: 0.0,
+        m10: 0.0, m11: 1.0, m12: 0.0, m13: 0.0,
+        m20: 0.0, m21: 0.0, m22: 1.0, m23: 0.0,
+        m30: 0.0, m31: 0.0, m32: 0.0, m33: 1.0,
+    }
+}
+
+pub fn Matrix4f.set_identity(mut m: Matrix4f) -> Matrix4f {
+    m.m00 = 1.0; m.m01 = 0.0; m.m02 = 0.0; m.m03 = 0.0
+    m.m10 = 0.0; m.m11 = 1.0; m.m12 = 0.0; m.m13 = 0.0
+    m.m20 = 0.0; m.m21 = 0.0; m.m22 = 1.0; m.m23 = 0.0
+    m.m30 = 0.0; m.m31 = 0.0; m.m32 = 0.0; m.m33 = 1.0
+    m
+}
+
+pub fn Matrix4f.copy_from(m: Matrix4f, s: Matrix4f) -> Matrix4f {
+    Matrix4f {
+        m00: s.m00, m01: s.m01, m02: s.m02, m03: s.m03,
+        m10: s.m10, m11: s.m11, m12: s.m12, m13: s.m13,
+        m20: s.m20, m21: s.m21, m22: s.m22, m23: s.m23,
+        m30: s.m30, m31: s.m31, m32: s.m32, m33: s.m33,
+    }
+}
+
+// Symmetric perspective projection, right-handed, post-multiplied (M * P).
+// z_zero_to_one selects the [0..1] NDC z range (vanilla passes false).
+pub fn Matrix4f.perspective(
+    mut m: Matrix4f,
+    fovy: f32,
+    aspect: f32,
+    z_near: f32,
+    z_far: f32,
+    z_zero_to_one: bool
+) -> Matrix4f {
+    let h = joml_tan(fovy * 0.5)
+    let rm00 = 1.0 / (h * aspect)
+    let rm11 = 1.0 / h
+    let far_inf = z_far > 0.0 && std.f32.is_infinite(z_far)
+    let near_inf = z_near > 0.0 && std.f32.is_infinite(z_near)
+    let (rm22, rm32): (f32, f32) = if far_inf {
+        // "Infinite Projection Matrix" (terathon.com/gdc07_lengyel.pdf)
+        let e: f32 = 1E-6
+        (e - 1.0, (e - if z_zero_to_one { 1.0 } else { 2.0 }) * z_near)
+    } else if near_inf {
+        let e: f32 = 1E-6
+        ((if z_zero_to_one { 0.0 } else { 1.0 }) - e, ((if z_zero_to_one { 1.0 } else { 2.0 }) - e) * z_far)
+    } else {
+        ((if z_zero_to_one { z_far } else { z_far + z_near }) / (z_near - z_far),
+         (if z_zero_to_one { z_far } else { z_far + z_far }) * z_near / (z_near - z_far))
+    }
+    let nm20 = m.m20 * rm22 - m.m30
+    let nm21 = m.m21 * rm22 - m.m31
+    let nm22 = m.m22 * rm22 - m.m32
+    let nm23 = m.m23 * rm22 - m.m33
+    m.m00 = m.m00 * rm00; m.m01 = m.m01 * rm00; m.m02 = m.m02 * rm00; m.m03 = m.m03 * rm00
+    m.m10 = m.m10 * rm11; m.m11 = m.m11 * rm11; m.m12 = m.m12 * rm11; m.m13 = m.m13 * rm11
+    m.m30 = m.m20 * rm32; m.m31 = m.m21 * rm32; m.m32 = m.m22 * rm32; m.m33 = m.m23 * rm32
+    m.m20 = nm20; m.m21 = nm21; m.m22 = nm22; m.m23 = nm23
+    m
+}
+
+// Orthographic projection, right-handed, post-multiplied (M * O).
+pub fn Matrix4f.ortho(
+    mut m: Matrix4f,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    z_near: f32,
+    z_far: f32,
+    z_zero_to_one: bool
+) -> Matrix4f {
+    let rm00 = 2.0 / (right - left)
+    let rm11 = 2.0 / (top - bottom)
+    let rm22 = (if z_zero_to_one { 1.0 } else { 2.0 }) / (z_near - z_far)
+    let rm30 = (left + right) / (left - right)
+    let rm31 = (top + bottom) / (bottom - top)
+    let rm32 = (if z_zero_to_one { z_near } else { z_far + z_near }) / (z_near - z_far)
+    // Last column first: the other columns do not depend on it.
+    let n30 = m.m00 * rm30 + m.m10 * rm31 + m.m20 * rm32 + m.m30
+    let n31 = m.m01 * rm30 + m.m11 * rm31 + m.m21 * rm32 + m.m31
+    let n32 = m.m02 * rm30 + m.m12 * rm31 + m.m22 * rm32 + m.m32
+    let n33 = m.m03 * rm30 + m.m13 * rm31 + m.m23 * rm32 + m.m33
+    m.m30 = n30; m.m31 = n31; m.m32 = n32; m.m33 = n33
+    m.m00 = m.m00 * rm00; m.m01 = m.m01 * rm00; m.m02 = m.m02 * rm00; m.m03 = m.m03 * rm00
+    m.m10 = m.m10 * rm11; m.m11 = m.m11 * rm11; m.m12 = m.m12 * rm11; m.m13 = m.m13 * rm11
+    m.m20 = m.m20 * rm22; m.m21 = m.m21 * rm22; m.m22 = m.m22 * rm22; m.m23 = m.m23 * rm22
+    m
+}
+
+// SET to a pure translation matrix (JOML translation semantics).
+pub fn Matrix4f.translation(mut m: Matrix4f, x: f32, y: f32, z: f32) -> Matrix4f {
+    m = Matrix4f.set_identity(mut m)
+    m.m30 = x
+    m.m31 = y
+    m.m32 = z
+    m
+}
+
+pub fn Matrix4f.translation_v(mut m: Matrix4f, offset: Vec3f) -> Matrix4f {
+    Matrix4f.translation(mut m, offset.x, offset.y, offset.z)
+}
+
+// SET to a pure scale matrix (JOML scaling semantics).
+pub fn Matrix4f.scaling(mut m: Matrix4f, factor: f32) -> Matrix4f {
+    Matrix4f.scaling_xyz(mut m, factor, factor, factor)
+}
+
+pub fn Matrix4f.scaling_xyz(mut m: Matrix4f, x: f32, y: f32, z: f32) -> Matrix4f {
+    m = Matrix4f.set_identity(mut m)
+    m.m00 = x
+    m.m11 = y
+    m.m22 = z
+    m
+}
+
+pub fn Matrix4f.scaling_v(mut m: Matrix4f, xyz: Vec3f) -> Matrix4f {
+    Matrix4f.scaling_xyz(mut m, xyz.x, xyz.y, xyz.z)
+}
+
+// SET to a rotation about a base axis; angles in RADIANS (JOML 1.10.x).
+pub fn Matrix4f.rotation_x(mut m: Matrix4f, ang: f32) -> Matrix4f {
+    let sin = std.f32.sin(ang)
+    let cos = std.f32.cos(ang)
+    m = Matrix4f.set_identity(mut m)
+    m.m11 = cos
+    m.m12 = sin
+    m.m21 = -sin
+    m.m22 = cos
+    m
+}
+
+pub fn Matrix4f.rotation_y(mut m: Matrix4f, ang: f32) -> Matrix4f {
+    let sin = std.f32.sin(ang)
+    let cos = std.f32.cos(ang)
+    m = Matrix4f.set_identity(mut m)
+    m.m00 = cos
+    m.m02 = -sin
+    m.m20 = sin
+    m.m22 = cos
+    m
+}
+
+pub fn Matrix4f.rotation_z(mut m: Matrix4f, ang: f32) -> Matrix4f {
+    let sin = std.f32.sin(ang)
+    let cos = std.f32.cos(ang)
+    m = Matrix4f.set_identity(mut m)
+    m.m00 = cos
+    m.m01 = sin
+    m.m10 = -sin
+    m.m11 = cos
+    m
+}
+
+// Full 4x4 product, post-multiplied: this = this * right (JOML mul/mul0).
+pub fn Matrix4f.mul(mut m: Matrix4f, right: Matrix4f) -> Matrix4f {
+    let r = right
+    let nm00 = std.f32.fma(m.m00, r.m00, std.f32.fma(m.m10, r.m01, std.f32.fma(m.m20, r.m02, m.m30 * r.m03)))
+    let nm01 = std.f32.fma(m.m01, r.m00, std.f32.fma(m.m11, r.m01, std.f32.fma(m.m21, r.m02, m.m31 * r.m03)))
+    let nm02 = std.f32.fma(m.m02, r.m00, std.f32.fma(m.m12, r.m01, std.f32.fma(m.m22, r.m02, m.m32 * r.m03)))
+    let nm03 = std.f32.fma(m.m03, r.m00, std.f32.fma(m.m13, r.m01, std.f32.fma(m.m23, r.m02, m.m33 * r.m03)))
+    let nm10 = std.f32.fma(m.m00, r.m10, std.f32.fma(m.m10, r.m11, std.f32.fma(m.m20, r.m12, m.m30 * r.m13)))
+    let nm11 = std.f32.fma(m.m01, r.m10, std.f32.fma(m.m11, r.m11, std.f32.fma(m.m21, r.m12, m.m31 * r.m13)))
+    let nm12 = std.f32.fma(m.m02, r.m10, std.f32.fma(m.m12, r.m11, std.f32.fma(m.m22, r.m12, m.m32 * r.m13)))
+    let nm13 = std.f32.fma(m.m03, r.m10, std.f32.fma(m.m13, r.m11, std.f32.fma(m.m23, r.m12, m.m33 * r.m13)))
+    let nm20 = std.f32.fma(m.m00, r.m20, std.f32.fma(m.m10, r.m21, std.f32.fma(m.m20, r.m22, m.m30 * r.m23)))
+    let nm21 = std.f32.fma(m.m01, r.m20, std.f32.fma(m.m11, r.m21, std.f32.fma(m.m21, r.m22, m.m31 * r.m23)))
+    let nm22 = std.f32.fma(m.m02, r.m20, std.f32.fma(m.m12, r.m21, std.f32.fma(m.m22, r.m22, m.m32 * r.m23)))
+    let nm23 = std.f32.fma(m.m03, r.m20, std.f32.fma(m.m13, r.m21, std.f32.fma(m.m23, r.m22, m.m33 * r.m23)))
+    let nm30 = std.f32.fma(m.m00, r.m30, std.f32.fma(m.m10, r.m31, std.f32.fma(m.m20, r.m32, m.m30 * r.m33)))
+    let nm31 = std.f32.fma(m.m01, r.m30, std.f32.fma(m.m11, r.m31, std.f32.fma(m.m21, r.m32, m.m31 * r.m33)))
+    let nm32 = std.f32.fma(m.m02, r.m30, std.f32.fma(m.m12, r.m31, std.f32.fma(m.m22, r.m32, m.m32 * r.m33)))
+    let nm33 = std.f32.fma(m.m03, r.m30, std.f32.fma(m.m13, r.m31, std.f32.fma(m.m23, r.m32, m.m33 * r.m33)))
+    m.m00 = nm00; m.m01 = nm01; m.m02 = nm02; m.m03 = nm03
+    m.m10 = nm10; m.m11 = nm11; m.m12 = nm12; m.m13 = nm13
+    m.m20 = nm20; m.m21 = nm21; m.m22 = nm22; m.m23 = nm23
+    m.m30 = nm30; m.m31 = nm31; m.m32 = nm32; m.m33 = nm33
+    m
+}
+
+// Post-multiply a translation (M * T); use translation() to SET instead.
+pub fn Matrix4f.translate(mut m: Matrix4f, x: f32, y: f32, z: f32) -> Matrix4f {
+    let n30 = std.f32.fma(m.m00, x, std.f32.fma(m.m10, y, std.f32.fma(m.m20, z, m.m30)))
+    let n31 = std.f32.fma(m.m01, x, std.f32.fma(m.m11, y, std.f32.fma(m.m21, z, m.m31)))
+    let n32 = std.f32.fma(m.m02, x, std.f32.fma(m.m12, y, std.f32.fma(m.m22, z, m.m32)))
+    let n33 = std.f32.fma(m.m03, x, std.f32.fma(m.m13, y, std.f32.fma(m.m23, z, m.m33)))
+    m.m30 = n30
+    m.m31 = n31
+    m.m32 = n32
+    m.m33 = n33
+    m
+}
+
+pub fn Matrix4f.translate_v(mut m: Matrix4f, offset: Vec3f) -> Matrix4f {
+    Matrix4f.translate(mut m, offset.x, offset.y, offset.z)
+}
+
+// Post-multiply a scale (M * S).
+pub fn Matrix4f.scale(mut m: Matrix4f, x: f32, y: f32, z: f32) -> Matrix4f {
+    m.m00 = m.m00 * x; m.m01 = m.m01 * x; m.m02 = m.m02 * x; m.m03 = m.m03 * x
+    m.m10 = m.m10 * y; m.m11 = m.m11 * y; m.m12 = m.m12 * y; m.m13 = m.m13 * y
+    m.m20 = m.m20 * z; m.m21 = m.m21 * z; m.m22 = m.m22 * z; m.m23 = m.m23 * z
+    m
+}
+
+pub fn Matrix4f.scale_v(mut m: Matrix4f, xyz: Vec3f) -> Matrix4f {
+    Matrix4f.scale(mut m, xyz.x, xyz.y, xyz.z)
+}
+
+pub fn Matrix4f.scale_uniform(mut m: Matrix4f, factor: f32) -> Matrix4f {
+    Matrix4f.scale(mut m, factor, factor, factor)
+}
+
+// M * v with w = 1 (JOML transformPosition/mulPositionGeneric). The matrix is
+// assumed affine; row 3 is ignored, exactly as in JOML.
+pub fn Matrix4f.transform_position_into(m: Matrix4f, v: Vec3f, mut result: Vec3f) -> Vec3f {
+    result.x = std.f32.fma(m.m00, v.x, std.f32.fma(m.m10, v.y, std.f32.fma(m.m20, v.z, m.m30)))
+    result.y = std.f32.fma(m.m01, v.x, std.f32.fma(m.m11, v.y, std.f32.fma(m.m21, v.z, m.m31)))
+    result.z = std.f32.fma(m.m02, v.x, std.f32.fma(m.m12, v.y, std.f32.fma(m.m22, v.z, m.m32)))
+    result
+}
+
+pub fn Matrix4f.transform_position(m: Matrix4f, v: Vec3f) -> Vec3f {
+    Matrix4f.transform_position_into(m, v, mut Vec3f.zero())
+}
+
+// M * v with w = 0 (JOML transformDirection/mulDirection): translation-free.
+pub fn Matrix4f.transform_direction_into(m: Matrix4f, v: Vec3f, mut result: Vec3f) -> Vec3f {
+    result.x = std.f32.fma(m.m00, v.x, std.f32.fma(m.m10, v.y, m.m20 * v.z))
+    result.y = std.f32.fma(m.m01, v.x, std.f32.fma(m.m11, v.y, m.m21 * v.z))
+    result.z = std.f32.fma(m.m02, v.x, std.f32.fma(m.m12, v.y, m.m22 * v.z))
+    result
+}
+
+pub fn Matrix4f.transform_direction(m: Matrix4f, v: Vec3f) -> Vec3f {
+    Matrix4f.transform_direction_into(m, v, mut Vec3f.zero())
+}
+
+// Generic 4x4 inverse (JOML invertGeneric); like JOML, a singular matrix
+// yields infinities rather than an error.
+pub fn Matrix4f.invert(mut m: Matrix4f) -> Matrix4f {
+    let a = m.m00 * m.m11 - m.m01 * m.m10
+    let b = m.m00 * m.m12 - m.m02 * m.m10
+    let c = m.m00 * m.m13 - m.m03 * m.m10
+    let d = m.m01 * m.m12 - m.m02 * m.m11
+    let e = m.m01 * m.m13 - m.m03 * m.m11
+    let f = m.m02 * m.m13 - m.m03 * m.m12
+    let g = m.m20 * m.m31 - m.m21 * m.m30
+    let h = m.m20 * m.m32 - m.m22 * m.m30
+    let i = m.m20 * m.m33 - m.m23 * m.m30
+    let j = m.m21 * m.m32 - m.m22 * m.m31
+    let k = m.m21 * m.m33 - m.m23 * m.m31
+    let l = m.m22 * m.m33 - m.m23 * m.m32
+    let det = 1.0 / (a * l - b * k + c * j + d * i - e * h + f * g)
+    let nm00 = std.f32.fma(m.m11, l, std.f32.fma(-m.m12, k, m.m13 * j)) * det
+    let nm01 = std.f32.fma(-m.m01, l, std.f32.fma(m.m02, k, -m.m03 * j)) * det
+    let nm02 = std.f32.fma(m.m31, f, std.f32.fma(-m.m32, e, m.m33 * d)) * det
+    let nm03 = std.f32.fma(-m.m21, f, std.f32.fma(m.m22, e, -m.m23 * d)) * det
+    let nm10 = std.f32.fma(-m.m10, l, std.f32.fma(m.m12, i, -m.m13 * h)) * det
+    let nm11 = std.f32.fma(m.m00, l, std.f32.fma(-m.m02, i, m.m03 * h)) * det
+    let nm12 = std.f32.fma(-m.m30, f, std.f32.fma(m.m32, c, -m.m33 * b)) * det
+    let nm13 = std.f32.fma(m.m20, f, std.f32.fma(-m.m22, c, m.m23 * b)) * det
+    let nm20 = std.f32.fma(m.m10, k, std.f32.fma(-m.m11, i, m.m13 * g)) * det
+    let nm21 = std.f32.fma(-m.m00, k, std.f32.fma(m.m01, i, -m.m03 * g)) * det
+    let nm22 = std.f32.fma(m.m30, e, std.f32.fma(-m.m31, c, m.m33 * a)) * det
+    let nm23 = std.f32.fma(-m.m20, e, std.f32.fma(m.m21, c, -m.m23 * a)) * det
+    let nm30 = std.f32.fma(-m.m10, j, std.f32.fma(m.m11, h, -m.m12 * g)) * det
+    let nm31 = std.f32.fma(m.m00, j, std.f32.fma(-m.m01, h, m.m02 * g)) * det
+    let nm32 = std.f32.fma(-m.m30, d, std.f32.fma(m.m31, b, -m.m32 * a)) * det
+    let nm33 = std.f32.fma(m.m20, d, std.f32.fma(-m.m21, b, m.m22 * a)) * det
+    m.m00 = nm00; m.m01 = nm01; m.m02 = nm02; m.m03 = nm03
+    m.m10 = nm10; m.m11 = nm11; m.m12 = nm12; m.m13 = nm13
+    m.m20 = nm20; m.m21 = nm21; m.m22 = nm22; m.m23 = nm23
+    m.m30 = nm30; m.m31 = nm31; m.m32 = nm32; m.m33 = nm33
+    m
+}
+
+impl std.Show for Matrix4f {
+    // Column-major field order (m00..m33), as stored.
+    fn show(m: Matrix4f, mut s: str) {
+        s.push("(")
+        s.push("${m.m00}, ${m.m01}, ${m.m02}, ${m.m03}, ${m.m10}, ${m.m11}, ${m.m12}, ${m.m13}, ${m.m20}, ${m.m21}, ${m.m22}, ${m.m23}, ${m.m30}, ${m.m31}, ${m.m32}, ${m.m33})")
+    }
+}

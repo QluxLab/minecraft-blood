@@ -1,0 +1,600 @@
+namespace minecraft.util
+
+// Port of net.minecraft.util.Mth: the game's math helpers.
+// Behavior mirrors the Java reference exactly, including the quantized sine
+// table (sin/cos read from a 65536-entry f32 table instead of calling libm).
+// Java overloads get distinct names: `_f32`/`_f64`/`_i32`/`_i64` suffixes, and
+// the unsuffixed name keeps the overload vanilla code calls most.
+
+pub struct Mth {}
+
+pub const Mth.PI: f32 = std.f64.PI.to_f32()
+pub const Mth.HALF_PI: f32 = (std.f64.PI / 2.0).to_f32()
+pub const Mth.TWO_PI: f32 = (std.f64.PI * 2.0).to_f32()
+pub const Mth.DEG_TO_RAD: f32 = (std.f64.PI / 180.0).to_f32()
+pub const Mth.RAD_TO_DEG: f32 = 180.0 / std.f32.PI
+pub const Mth.EPSILON: f32 = 1.0e-5
+pub const Mth.SQRT_OF_TWO: f32 = std.f64.sqrt(2.0).to_f32()
+
+// Axis unit vectors (vanilla keeps these on Mth as Vector3fc).
+pub const Mth.X_AXIS: Vec3f = Vec3f.new(1.0, 0.0, 0.0)
+pub const Mth.Y_AXIS: Vec3f = Vec3f.new(0.0, 1.0, 0.0)
+pub const Mth.Z_AXIS: Vec3f = Vec3f.new(0.0, 0.0, 1.0)
+
+// -- quantized sine table ----------------------------------------------------
+// SIN[i] = (float) sin(i / SIN_SCALE); SIN_SCALE = 65536 / (2 pi).
+// Four entries are pinned to exact values, as in the reference.
+
+priv const SIN_SCALE: f64 = 10430.378350470453
+
+fn build_sin_table() -> [f32; 65536] {
+    let t: [f32; 65536] = [0.0; 65536]
+    for i in 0..65536 {
+        t[i] = std.f64.sin(i.to_f64() / SIN_SCALE).to_f32()
+    }
+    t[0] = 0.0
+    t[16384] = 1.0
+    t[32768] = 0.0
+    t[49152] = -1.0
+    t
+}
+
+priv const SIN: [f32; 65536] = build_sin_table()
+
+pub fn Mth.sin(i: f64) -> f32 {
+    if i >= 0.0 {
+        SIN[((i * SIN_SCALE + 0.5).to_i64() & 65535).to_u64()]
+    } else {
+        -SIN[((-i * SIN_SCALE + 0.5).to_i64() & 65535).to_u64()]
+    }
+}
+
+pub fn Mth.cos(i: f64) -> f32 {
+    if i >= 0.0 {
+        SIN[((i * SIN_SCALE + 16384.0 + 0.5).to_i64() & 65535).to_u64()]
+    } else {
+        SIN[((-i * SIN_SCALE + 16384.0 + 0.5).to_i64() & 65535).to_u64()]
+    }
+}
+
+// -- basic helpers -----------------------------------------------------------
+
+// Java narrows these casts by wrapping (JLS 5.1.3): NaN -> 0, +/-infinity ->
+// the target's extreme, finite -> the value modulo 2^32 (or 2^64) as signed.
+// Blood's `.to_i32()`/`.to_i64()` saturate instead, so the casts below follow
+// JLS 5.1.3 (NaN -> 0, out-of-range saturates, otherwise truncate toward zero)
+// to stay bit-identical to the reference.
+priv fn java_f64_to_i32(v: f64) -> i32 {
+    if std.f64.is_nan(v) { 0 }
+    else if v >= 2147483647.0 { 2147483647 }
+    else if v <= -2147483648.0 { -2147483648 }
+    else { v.to_i32() }
+}
+
+priv fn java_f64_to_i64(v: f64) -> i64 {
+    if std.f64.is_nan(v) { 0 }
+    else if v >= 9223372036854775807.0 { 9223372036854775807 }
+    else if v <= -9223372036854775808.0 { -9223372036854775808 }
+    else { v.to_i64() }
+}
+
+// The reference is (float) Math.sqrt(x): a double-precision sqrt rounded back
+// to float. Kept as-is so results are bit-identical to the reference.
+pub fn Mth.sqrt_f32(x: f32) -> f32 { std.f64.sqrt(x.to_f64()).to_f32() }
+
+pub fn Mth.floor_f32(v: f32) -> i32 { java_f64_to_i32(std.f32.floor(v).to_f64()) }
+pub fn Mth.floor_f64(v: f64) -> i32 { java_f64_to_i32(std.f64.floor(v)) }
+pub fn Mth.lfloor(v: f64) -> i64 { java_f64_to_i64(std.f64.floor(v)) }
+pub fn Mth.ceil_f32(v: f32) -> i32 { java_f64_to_i32(std.f32.ceil(v).to_f64()) }
+pub fn Mth.ceil_f64(v: f64) -> i32 { java_f64_to_i32(std.f64.ceil(v)) }
+pub fn Mth.ceil_long(v: f64) -> i64 { java_f64_to_i64(std.f64.ceil(v)) }
+
+pub fn Mth.abs_i32(v: i32) -> i32 {
+    if v < 0 { std.i32.wrapping_neg(v) } else { v }
+}
+pub fn Mth.abs_f32(v: f32) -> f32 { std.f32.abs(v) }
+
+pub fn Mth.abs_max_i32(a: i32, b: i32) -> i32 { std.num.max(Mth.abs_i32(a), Mth.abs_i32(b)) }
+pub fn Mth.abs_max_f32(a: f32, b: f32) -> f32 { std.f32.max(std.f32.abs(a), std.f32.abs(b)) }
+pub fn Mth.abs_max_f64(a: f64, b: f64) -> f64 { std.f64.max(std.f64.abs(a), std.f64.abs(b)) }
+
+pub fn Mth.chessboard_distance(x0: i32, z0: i32, x1: i32, z1: i32) -> i32 {
+    // Java's int subtraction wraps at the extremes.
+    Mth.abs_max_i32(std.i32.wrapping_sub(x1, x0), std.i32.wrapping_sub(z1, z0))
+}
+
+pub fn Mth.floor_div_i32(a: i32, b: i32) -> i32 {
+    // Math.floorDiv wraps its result: floorDiv(MIN, -1) = 2^31 -> i32::MIN.
+    if b == -1 { return std.i32.wrapping_neg(a) }
+    std.i64.div_floor(a.to_i64(), b.to_i64()).to_i32()
+}
+
+pub fn Mth.equal_f32(a: f32, b: f32) -> bool { std.f32.abs(b - a) < Mth.EPSILON }
+pub fn Mth.equal_f64(a: f64, b: f64) -> bool { std.f64.abs(b - a) < Mth.EPSILON.to_f64() }
+
+pub fn Mth.positive_modulo(input: i32, mod: i32) -> i32 {
+    std.i64.rem_floor(input.to_i64(), mod.to_i64()).to_i32()
+}
+pub fn Mth.positive_modulo_f32(input: f32, mod: f32) -> f32 {
+    let r = input % mod
+    (r + mod) % mod
+}
+pub fn Mth.positive_modulo_f64(input: f64, mod: f64) -> f64 {
+    let r = input % mod
+    (r + mod) % mod
+}
+
+pub fn Mth.is_multiple_of(dividend: i32, divisor: i32) -> bool { dividend % divisor == 0 }
+
+pub fn Mth.square_f32(x: f32) -> f32 { x * x }
+pub fn Mth.square_f64(x: f64) -> f64 { x * x }
+pub fn Mth.square_i32(x: i32) -> i32 { std.i32.wrapping_mul(x, x) }
+pub fn Mth.square_i64(x: i64) -> i64 { std.i64.wrapping_mul(x, x) }
+pub fn Mth.cube(x: f32) -> f32 { x * x * x }
+
+pub fn Mth.length_squared_2d_f32(x: f32, y: f32) -> f32 { x * x + y * y }
+pub fn Mth.length_squared_2d_f64(x: f64, y: f64) -> f64 { x * x + y * y }
+pub fn Mth.length_2d_f32(x: f32, y: f32) -> f32 { Mth.sqrt_f32(x * x + y * y) }
+pub fn Mth.length_2d_f64(x: f64, y: f64) -> f64 { std.f64.sqrt(x * x + y * y) }
+pub fn Mth.length_squared_3d_f32(x: f32, y: f32, z: f32) -> f32 { x * x + y * y + z * z }
+pub fn Mth.length_squared_3d_f64(x: f64, y: f64, z: f64) -> f64 { x * x + y * y + z * z }
+pub fn Mth.length_3d_f32(x: f32, y: f32, z: f32) -> f32 { Mth.sqrt_f32(x * x + y * y + z * z) }
+pub fn Mth.length_3d_f64(x: f64, y: f64, z: f64) -> f64 { std.f64.sqrt(x * x + y * y + z * z) }
+
+// -- lerp family -------------------------------------------------------------
+
+pub fn Mth.lerp(alpha: f32, p0: f32, p1: f32) -> f32 { p0 + alpha * (p1 - p0) }
+pub fn Mth.lerp_f64(alpha: f64, p0: f64, p1: f64) -> f64 { p0 + alpha * (p1 - p0) }
+
+pub fn Mth.lerp2(alpha1: f32, alpha2: f32, x00: f32, x10: f32, x01: f32, x11: f32) -> f32 {
+    Mth.lerp(alpha2, Mth.lerp(alpha1, x00, x10), Mth.lerp(alpha1, x01, x11))
+}
+pub fn Mth.lerp2_f64(alpha1: f64, alpha2: f64, x00: f64, x10: f64, x01: f64, x11: f64) -> f64 {
+    Mth.lerp_f64(alpha2, Mth.lerp_f64(alpha1, x00, x10), Mth.lerp_f64(alpha1, x01, x11))
+}
+
+pub fn Mth.lerp3(
+    alpha1: f32, alpha2: f32, alpha3: f32,
+    x000: f32, x100: f32, x010: f32, x110: f32,
+    x001: f32, x101: f32, x011: f32, x111: f32
+) -> f32 {
+    Mth.lerp(
+        alpha3,
+        Mth.lerp2(alpha1, alpha2, x000, x100, x010, x110),
+        Mth.lerp2(alpha1, alpha2, x001, x101, x011, x111)
+    )
+}
+pub fn Mth.lerp3_f64(
+    alpha1: f64, alpha2: f64, alpha3: f64,
+    x000: f64, x100: f64, x010: f64, x110: f64,
+    x001: f64, x101: f64, x011: f64, x111: f64
+) -> f64 {
+    Mth.lerp_f64(
+        alpha3,
+        Mth.lerp2_f64(alpha1, alpha2, x000, x100, x010, x110),
+        Mth.lerp2_f64(alpha1, alpha2, x001, x101, x011, x111)
+    )
+}
+
+pub fn Mth.lerp_vec3(alpha: f64, p1: Vec3, p2: Vec3) -> Vec3 {
+    Vec3.new(
+        Mth.lerp_f64(alpha, p1.x, p2.x),
+        Mth.lerp_f64(alpha, p1.y, p2.y),
+        Mth.lerp_f64(alpha, p1.z, p2.z)
+    )
+}
+
+pub fn Mth.inverse_lerp_f32(value: f32, min: f32, max: f32) -> f32 { (value - min) / (max - min) }
+pub fn Mth.inverse_lerp_f64(value: f64, min: f64, max: f64) -> f64 { (value - min) / (max - min) }
+
+pub fn Mth.clamped_lerp_f32(factor: f32, min: f32, max: f32) -> f32 {
+    if factor < 0.0 { min } else if factor > 1.0 { max } else { Mth.lerp(factor, min, max) }
+}
+pub fn Mth.clamped_lerp_f64(factor: f64, min: f64, max: f64) -> f64 {
+    if factor < 0.0 { min } else if factor > 1.0 { max } else { Mth.lerp_f64(factor, min, max) }
+}
+
+pub fn Mth.map_f32(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
+    Mth.lerp(Mth.inverse_lerp_f32(value, from_min, from_max), to_min, to_max)
+}
+pub fn Mth.map_f64(value: f64, from_min: f64, from_max: f64, to_min: f64, to_max: f64) -> f64 {
+    Mth.lerp_f64(Mth.inverse_lerp_f64(value, from_min, from_max), to_min, to_max)
+}
+pub fn Mth.clamped_map_f32(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
+    Mth.clamped_lerp_f32(Mth.inverse_lerp_f32(value, from_min, from_max), to_min, to_max)
+}
+pub fn Mth.clamped_map_f64(value: f64, from_min: f64, from_max: f64, to_min: f64, to_max: f64) -> f64 {
+    Mth.clamped_lerp_f64(Mth.inverse_lerp_f64(value, from_min, from_max), to_min, to_max)
+}
+
+pub fn Mth.lerp_int(alpha: f32, p0: i32, p1: i32) -> i32 {
+    // Java's int arithmetic wraps at the extremes.
+    std.i32.wrapping_add(p0, Mth.floor_f32(alpha * std.i32.wrapping_sub(p1, p0).to_f32()))
+}
+pub fn Mth.lerp_discrete(alpha: f32, p0: i32, p1: i32) -> i32 {
+    let delta = std.i32.wrapping_sub(p1, p0)
+    let stepped = Mth.floor_f32(alpha * std.i32.wrapping_sub(delta, 1).to_f32())
+    std.i32.wrapping_add(std.i32.wrapping_add(p0, stepped), if alpha > 0.0 { 1 } else { 0 })
+}
+
+pub fn Mth.catmullrom(alpha: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
+    0.5 * (2.0 * p1 + (p2 - p0) * alpha + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * alpha * alpha + (3.0 * p1 - p0 - 3.0 * p2 + p3) * alpha * alpha * alpha)
+}
+
+pub fn Mth.smoothstep(x: f32) -> f32 { x * x * x * (x * (x * 6.0 - 15.0) + 10.0) }
+pub fn Mth.smoothstep_derivative(x: f32) -> f32 { 30.0 * x * x * (x - 1.0) * (x - 1.0) }
+
+pub fn Mth.sign(number: f64) -> i32 {
+    if number == 0.0 { 0 } else if number > 0.0 { 1 } else { -1 }
+}
+
+// -- angles ------------------------------------------------------------------
+
+pub fn Mth.pack_degrees(angle: f32) -> i8 { Mth.floor_f32(angle * 256.0 / 360.0).to_i8() }
+pub fn Mth.unpack_degrees(rot: i8) -> f32 { rot.to_f32() * 360.0 / 256.0 }
+
+pub fn Mth.wrap_degrees(angle: i32) -> i32 {
+    let normalized = angle % 360
+    if normalized >= 180 { normalized -= 360 }
+    if normalized < -180 { normalized += 360 }
+    normalized
+}
+// The reference's long overload returns a float; kept as-is.
+pub fn Mth.wrap_degrees_i64(angle: i64) -> f32 {
+    let normalized = (angle % 360).to_f32()
+    if normalized >= 180.0 { normalized -= 360.0 }
+    if normalized < -180.0 { normalized += 360.0 }
+    normalized
+}
+pub fn Mth.wrap_degrees_f32(angle: f32) -> f32 {
+    let normalized = angle % 360.0
+    if normalized >= 180.0 { normalized -= 360.0 }
+    if normalized < -180.0 { normalized += 360.0 }
+    normalized
+}
+pub fn Mth.wrap_degrees_f64(angle: f64) -> f64 {
+    let normalized = angle % 360.0
+    if normalized >= 180.0 { normalized -= 360.0 }
+    if normalized < -180.0 { normalized += 360.0 }
+    normalized
+}
+
+pub fn Mth.wrap_degrees90(angle: f32) -> f32 {
+    let normalized = angle % 90.0
+    if normalized >= 45.0 { normalized -= 90.0 }
+    if normalized < -45.0 { normalized += 90.0 }
+    normalized
+}
+
+pub fn Mth.degrees_difference(from_angle: f32, to_angle: f32) -> f32 {
+    Mth.wrap_degrees_f32(to_angle - from_angle)
+}
+pub fn Mth.degrees_difference_abs(angle_a: f32, angle_b: f32) -> f32 {
+    Mth.abs_f32(Mth.degrees_difference(angle_a, angle_b))
+}
+
+pub fn Mth.rotate_if_necessary(base_angle: f32, target_angle: f32, max_angle_diff: f32) -> f32 {
+    let delta_angle = Mth.degrees_difference(base_angle, target_angle)
+    let clamped = std.f32.clamp(delta_angle, -max_angle_diff, max_angle_diff)
+    target_angle - clamped
+}
+
+pub fn Mth.approach(current: f32, target: f32, increment: f32) -> f32 {
+    let inc = Mth.abs_f32(increment)
+    if current < target { std.f32.clamp(current + inc, current, target) } else { std.f32.clamp(current - inc, target, current) }
+}
+
+pub fn Mth.approach_degrees(current: f32, target: f32, increment: f32) -> f32 {
+    let difference = Mth.degrees_difference(current, target)
+    Mth.approach(current, current + difference, increment)
+}
+
+pub fn Mth.rot_lerp(a: f32, from: f32, to: f32) -> f32 { from + a * Mth.wrap_degrees_f32(to - from) }
+pub fn Mth.rot_lerp_f64(a: f64, from: f64, to: f64) -> f64 { from + a * Mth.wrap_degrees_f64(to - from) }
+
+pub fn Mth.rot_lerp_rad(a: f32, from: f32, to: f32) -> f32 {
+    let diff = to - from
+    while diff < -std.f32.PI { diff += std.f32.TAU }
+    while diff >= std.f32.PI { diff -= std.f32.TAU }
+    from + a * diff
+}
+
+pub fn Mth.triangle_wave(index: f32, period: f32) -> f32 {
+    (std.f32.abs(index % period - period * 0.5) - period * 0.25) / (period * 0.25)
+}
+
+// -- powers of two, logs ------------------------------------------------------
+
+priv const DE_BRUIJN_BIT_POSITION: [i32; 32] = [
+    0, 1, 28, 2, 29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4, 8,
+    31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6, 11, 5, 10, 9
+]
+
+pub fn Mth.smallest_encompassing_power_of_two(input: i32) -> i32 {
+    let result = input - 1
+    result = result | (result >> 1)
+    result = result | (result >> 2)
+    result = result | (result >> 4)
+    result = result | (result >> 8)
+    result = result | (result >> 16)
+    std.i32.wrapping_add(result, 1)
+}
+
+pub fn Mth.smallest_square_side(item_count: i32) -> i32 {
+    assert item_count >= 0
+    Mth.ceil_f64(std.f64.sqrt(item_count.to_f64()))
+}
+
+pub fn Mth.is_power_of_two_i32(input: i32) -> bool { input != 0 && (input & (input - 1)) == 0 }
+pub fn Mth.is_power_of_two_i64(input: i64) -> bool { input != 0 && (input & (input - 1)) == 0 }
+
+pub fn Mth.ceillog2(input: i32) -> i32 {
+    let base = if Mth.is_power_of_two_i32(input) { input } else { Mth.smallest_encompassing_power_of_two(input) }
+    let shifted = ((base.to_i64() * 125613361) >> 27).to_i32()
+    DE_BRUIJN_BIT_POSITION[(shifted & 31).to_u64()]
+}
+
+pub fn Mth.log2(input: i32) -> i32 {
+    Mth.ceillog2(input) - (if Mth.is_power_of_two_i32(input) { 0 } else { 1 })
+}
+
+pub fn Mth.frac_f32(num: f32) -> f32 { num - Mth.floor_f32(num).to_f32() }
+pub fn Mth.frac_f64(num: f64) -> f64 { num - Mth.lfloor(num).to_f64() }
+
+// -- seeds ---------------------------------------------------------------------
+
+pub fn Mth.get_seed(x: i32, y: i32, z: i32) -> i64 {
+    // x * 3129871 is int math in the reference (wraps), the rest is long math.
+    let seed = std.i32.wrapping_mul(x, 3129871).to_i64() ^ std.i64.wrapping_mul(z.to_i64(), 116129781) ^ y.to_i64()
+    let old = seed
+    // Java's long arithmetic wraps at the extremes.
+    let mixed = std.i64.wrapping_add(
+        std.i64.wrapping_mul(std.i64.wrapping_mul(old, old), 42317861),
+        std.i64.wrapping_mul(old, 11)
+    )
+    mixed >> 16
+}
+
+pub fn Mth.get_seed_vec3i(vec: Vec3i) -> i64 { Mth.get_seed(vec.x, vec.y, vec.z) }
+
+// -- fast math ------------------------------------------------------------------
+
+pub fn Mth.inv_sqrt_f32(x: f32) -> f32 { 1.0 / Mth.sqrt_f32(x) }
+pub fn Mth.inv_sqrt_f64(x: f64) -> f64 { 1.0 / std.f64.sqrt(x) }
+
+pub fn Mth.fast_inv_sqrt(x: f64) -> f64 {
+    let xhalf = 0.5 * x
+    let i = x.to_bits().to_i64()
+    let i2 = std.i64.wrapping_sub(6910469410427058090, i >> 1)
+    let x2 = f64.from_bits(i2.to_u64())
+    x2 * (1.5 - xhalf * x2 * x2)
+}
+
+pub fn Mth.fast_inv_cube_root(x: f32) -> f32 {
+    let i = x.to_bits().to_i32()
+    i = 1419967116 - (i / 3)
+    let y = f32.from_bits(i.to_u32())
+    y = 0.6666667 * y + 1.0 / (3.0 * y * y * x)
+    0.6666667 * y + 1.0 / (3.0 * y * y * x)
+}
+
+// The reference's atan2: table-driven asin refinement over a fast inverse sqrt.
+// ASIN_TAB/COS_TAB are built from asin(v) = 2 * atan(v / (1 + sqrt(1 - v*v))),
+// which matches Math.asin to within a few ulps and stays exact at v == 1.
+
+priv const FRAC_BIAS: f64 = f64.from_bits(4805340802404319232)
+
+fn build_asin_tab() -> [f64; 257] {
+    let t: [f64; 257] = [0.0; 257]
+    for ind in 0..257 {
+        let v = ind.to_f64() / 256.0
+        t[ind] = 2.0 * std.f64.atan(v / (1.0 + std.f64.sqrt(1.0 - v * v)))
+    }
+    t
+}
+
+fn build_cos_tab() -> [f64; 257] {
+    let t: [f64; 257] = [0.0; 257]
+    for ind in 0..257 {
+        let v = ind.to_f64() / 256.0
+        let asinv = 2.0 * std.f64.atan(v / (1.0 + std.f64.sqrt(1.0 - v * v)))
+        t[ind] = std.f64.cos(asinv)
+    }
+    t
+}
+
+priv const ASIN_TAB: [f64; 257] = build_asin_tab()
+priv const COS_TAB: [f64; 257] = build_cos_tab()
+
+pub fn Mth.atan2(y: f64, x: f64) -> f64 {
+    let d2 = x * x + y * y
+    if std.f64.is_nan(d2) { return std.f64.NAN }
+    let neg_y = y < 0.0
+    let y0 = if neg_y { -y } else { y }
+    let neg_x = x < 0.0
+    let x0 = if neg_x { -x } else { x }
+    let steep = y0 > x0
+    let x1 = if steep { y0 } else { x0 }
+    let y1 = if steep { x0 } else { y0 }
+    let rinv = Mth.fast_inv_sqrt(d2)
+    let xn = x1 * rinv
+    let yn = y1 * rinv
+    let yp = FRAC_BIAS + yn
+    // FRAC_BIAS = 2^44, so yp = 2^44 + y rounds y to a multiple of 1/256 and the
+    // low 32 bits of the raw bits are the table index (0..=256), as in Java's
+    // `(int) Double.doubleToRawLongBits(yp)`.
+    let index = (yp.to_bits() & 0xFFFFFFFF).to_i32()
+    let phi = ASIN_TAB[index.to_u64()]
+    let c_phi = COS_TAB[index.to_u64()]
+    let s_phi = yp - FRAC_BIAS
+    let sd = yn * c_phi - xn * s_phi
+    let d = (6.0 + sd * sd) * sd * 0.16666666666666666
+    let theta = phi + d
+    if steep { theta = (std.f64.PI / 2.0) - theta }
+    if neg_x { theta = std.f64.PI - theta }
+    if neg_y { theta = -theta }
+    theta
+}
+
+// -- color -----------------------------------------------------------------------
+
+pub fn Mth.hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> i32 {
+    Mth.hsv_to_argb(hue, saturation, value, 0)
+}
+
+pub fn Mth.hsv_to_argb(hue: f32, saturation: f32, value: f32, alpha: i32) -> i32 {
+    let h = (hue * 6.0).to_i32() % 6
+    let f = hue * 6.0 - h.to_f32()
+    let p = value * (1.0 - saturation)
+    let q = value * (1.0 - f * saturation)
+    let t = value * (1.0 - (1.0 - f) * saturation)
+    let (red, green, blue): (f32, f32, f32) = match h {
+        0 => (value, t, p),
+        1 => (q, value, p),
+        2 => (p, value, t),
+        3 => (p, q, value),
+        4 => (t, p, value),
+        5 => (value, p, q),
+        _ => { assert false; (0.0, 0.0, 0.0) }
+    }
+    let r = std.f32.clamp((red * 255.0).to_i32().to_f32(), 0.0, 255.0).to_i32()
+    let g = std.f32.clamp((green * 255.0).to_i32().to_f32(), 0.0, 255.0).to_i32()
+    let b = std.f32.clamp((blue * 255.0).to_i32().to_f32(), 0.0, 255.0).to_i32()
+    let packed = ((alpha & 0xFF).to_u32()) << 24 | ((r & 0xFF).to_u32()) << 16 | ((g & 0xFF).to_u32()) << 8 | ((b & 0xFF).to_u32())
+    packed.to_i32()
+}
+
+// -- hashing ---------------------------------------------------------------------
+
+pub fn Mth.murmur_hash3_mixer(hash: i32) -> i32 {
+    let h1 = hash ^ (hash.to_u32() >> 16).to_i32()
+    let h2 = std.i32.wrapping_mul(h1, -2048144789)
+    let h3 = h2 ^ (h2.to_u32() >> 13).to_i32()
+    let h4 = std.i32.wrapping_mul(h3, -1028477387)
+    h4 ^ (h4.to_u32() >> 16).to_i32()
+}
+
+// -- search / iteration ------------------------------------------------------------
+
+pub fn Mth.binary_search(from: i32, to: i32, cond: (i32) -> bool) -> i32 {
+    let start = from
+    let len = to - from
+    while len > 0 {
+        let half = len / 2
+        let middle = start + half
+        if cond(middle) {
+            len = half
+        } else {
+            start = middle + 1
+            len = len - (half + 1)
+        }
+    }
+    start
+}
+
+// Walks outward from `origin` in `step` increments, alternating sides, while the
+// reference's lazy stream keeps emitting. Collected into a Vec because Blood has
+// no lazy int streams; the sequence and termination match the stream exactly.
+pub fn Mth.out_from_origin(origin: i32, lower_bound: i32, upper_bound: i32, step_size: i32) -> Vec<i32> {
+    assert lower_bound <= upper_bound
+    assert step_size >= 1
+    let clamped = std.num.clamp(origin, lower_bound, upper_bound)
+    let out: Vec<i32> = Vec.new()
+    let cursor = clamped
+    loop {
+        // Stream predicate: keep going while the cursor can still see an edge.
+        let current_distance = std.i32.abs(clamped - cursor)
+        if !(clamped - current_distance >= lower_bound || clamped + current_distance <= upper_bound) {
+            break
+        }
+        out.push(cursor)
+        let previous_was_negative = cursor <= clamped
+        let can_move_positive = std.i32.wrapping_add(clamped, std.i32.wrapping_add(current_distance, step_size)) <= upper_bound
+        if !previous_was_negative || !can_move_positive {
+            let step = if previous_was_negative { step_size } else { 0 }
+            let attempted_step = clamped - current_distance - step
+            if attempted_step >= lower_bound {
+                cursor = attempted_step
+                continue
+            }
+        }
+        cursor = std.i32.wrapping_add(clamped, std.i32.wrapping_add(current_distance, step_size))
+    }
+    out
+}
+
+// -- misc ---------------------------------------------------------------------------
+
+pub fn Mth.get_int(input: str, def: i32) -> i32 {
+    // Java catches NumberFormatException; Option drops every parse failure.
+    let parsed: Option<i64> = try std.num.parse_i64(input)
+    match parsed {
+        .Some(v) if v >= -2147483648 && v <= 2147483647 => v.to_i32(),
+        _ => def,
+    }
+}
+
+pub fn Mth.quantize(value: f64, quantize_resolution: i32) -> i32 {
+    std.i32.wrapping_mul(Mth.floor_f64(value / quantize_resolution.to_f64()), quantize_resolution)
+}
+
+pub fn Mth.round_toward_i32(input: i32, multiple: i32) -> i32 {
+    std.i32.wrapping_mul(Mth.positive_ceil_div_i32(input, multiple), multiple)
+}
+pub fn Mth.round_toward_i64(input: i64, multiple: i64) -> i64 {
+    std.i64.wrapping_mul(Mth.positive_ceil_div_i64(input, multiple), multiple)
+}
+
+// Java: -Math.floorDiv(-input, divisor). The negation wraps at the target's
+// minimum, and Math.floorDiv wraps a result that does not fit (MIN / -1).
+pub fn Mth.positive_ceil_div_i32(input: i32, divisor: i32) -> i32 {
+    if divisor == -1 { return std.i32.wrapping_neg(input) }
+    let q = std.i64.div_floor(std.i32.wrapping_neg(input).to_i64(), divisor.to_i64())
+    let q32 = if q > 2147483647 { -2147483648 } else { q.to_i32() }
+    std.i32.wrapping_neg(q32)
+}
+pub fn Mth.positive_ceil_div_i64(input: i64, divisor: i64) -> i64 {
+    if divisor == -1 { return std.i64.wrapping_neg(input) }
+    std.i64.wrapping_neg(std.i64.div_floor(std.i64.wrapping_neg(input), divisor))
+}
+
+pub fn Mth.wobble(coord: f64) -> f64 {
+    let seed = Mth.floor_f64(coord * 3000.0).to_i64()
+    let random = LegacyRandomSource.new(seed)
+    coord + (2.0 * random.next_double() - 1.0) * 1.0e-7 / 2.0
+}
+
+// -- random helpers -------------------------------------------------------------------
+
+pub fn Mth.next_int(mut random: LegacyRandomSource, min_inclusive: i32, max_inclusive: i32) -> i32 {
+    if min_inclusive >= max_inclusive { min_inclusive } else { random.next_int_bounded(max_inclusive - min_inclusive + 1) + min_inclusive }
+}
+
+pub fn Mth.next_float(mut random: LegacyRandomSource, min: f32, max: f32) -> f32 {
+    if min >= max { min } else { random.next_float() * (max - min) + min }
+}
+
+pub fn Mth.next_double(mut random: LegacyRandomSource, min: f64, max: f64) -> f64 {
+    if min >= max { min } else { random.next_double() * (max - min) + min }
+}
+
+pub fn Mth.random_between_inclusive(mut random: LegacyRandomSource, min: i32, max_inclusive: i32) -> i32 {
+    random.next_int_bounded(max_inclusive - min + 1) + min
+}
+
+pub fn Mth.random_between(mut random: LegacyRandomSource, min: f32, max_exclusive: f32) -> f32 {
+    random.next_float() * (max_exclusive - min) + min
+}
+
+pub fn Mth.normal(mut random: LegacyRandomSource, mean: f32, deviation: f32) -> f32 {
+    mean + random.next_gaussian().to_f32() * deviation
+}
+
+// -- transforms ---------------------------------------------------------------------------
+
+pub fn Mth.rotation_around_axis(axis: Vec3f, rotation: Quaternionf, mut result: Quaternionf) -> Quaternionf {
+    let projected_length = Vec3f.dot_xyz(axis, rotation.x, rotation.y, rotation.z)
+    result.set(axis.x * projected_length, axis.y * projected_length, axis.z * projected_length, rotation.w)
+    result.normalize()
+    result
+}

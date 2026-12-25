@@ -1,0 +1,23 @@
+namespace minecraft.util
+
+// Java-style hashing helpers used across the port (string keys, positional seeds).
+// The reference's HashOps (Guava-backed DynamicOps for datafixers) is out of scope
+// here; it arrives with the codec/datafix work.
+
+// java.lang.String.hashCode: h = 31 * h + utf16 unit, iterating UTF-16 code units
+// (non-BMP code points contribute their surrogate pair). Wrapping i32 arithmetic.
+pub fn string_hash_code(s: str) -> i32 {
+    let h: i32 = 0
+    for c in s.chars() {
+        if c > 0xFFFF {
+            let planar = c - 0x10000
+            let high = (0xD800 + (planar >> 10)).to_i32()
+            let low = (0xDC00 + (planar & 0x3FF)).to_i32()
+            h = std.i32.wrapping_add(std.i32.wrapping_mul(h, 31), high)
+            h = std.i32.wrapping_add(std.i32.wrapping_mul(h, 31), low)
+        } else {
+            h = std.i32.wrapping_add(std.i32.wrapping_mul(h, 31), c.to_i32())
+        }
+    }
+    h
+}
