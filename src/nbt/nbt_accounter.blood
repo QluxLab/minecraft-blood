@@ -1,0 +1,64 @@
+namespace minecraft.nbt
+
+// Port of net.minecraft.nbt.NbtAccounter: bounds the memory a read may claim
+// and the nesting depth of lists/compounds.
+
+pub const DEFAULT_NBT_QUOTA: i64 = 2097152
+pub const UNCOMPRESSED_NBT_QUOTA: i64 = 104857600
+pub const MAX_STACK_DEPTH: i32 = 512
+
+pub struct NbtAccounter {
+    priv quota: i64,
+    priv usage: i64,
+    priv max_depth: i32,
+    priv depth: i32,
+}
+
+pub fn NbtAccounter.create(quota: i64) -> NbtAccounter {
+    NbtAccounter { quota, usage: 0, max_depth: MAX_STACK_DEPTH, depth: 0 }
+}
+
+pub fn NbtAccounter.with_depth(quota: i64, max_depth: i32) -> NbtAccounter {
+    NbtAccounter { quota, usage: 0, max_depth, depth: 0 }
+}
+
+pub fn NbtAccounter.default_quota() -> NbtAccounter { NbtAccounter.create(DEFAULT_NBT_QUOTA) }
+
+pub fn NbtAccounter.uncompressed_quota() -> NbtAccounter { NbtAccounter.create(UNCOMPRESSED_NBT_QUOTA) }
+
+pub fn NbtAccounter.unlimited_heap() -> NbtAccounter { NbtAccounter.create(9223372036854775807) }
+
+pub fn NbtAccounter.account_bytes(mut a: NbtAccounter, size: i64) -> () fails { NbtError } {
+    if size < 0 { fail NbtError.NegativeSize { size } }
+    if a.usage + size > a.quota {
+        fail NbtError.TooBig { usage: a.usage, size, quota: a.quota }
+    }
+    a.usage = a.usage + size
+}
+
+pub fn NbtAccounter.account_bytes_counted(mut a: NbtAccounter, bytes_per_entry: i64, count: i64) -> () fails { NbtError } {
+    a.account_bytes(bytes_per_entry * count)?
+}
+
+pub fn NbtAccounter.push_depth(mut a: NbtAccounter) -> () fails { NbtError } {
+    if a.depth >= a.max_depth {
+        fail NbtError.DepthExceeded { max_depth: a.max_depth }
+    }
+    a.depth = a.depth + 1
+}
+
+pub fn NbtAccounter.pop_depth(mut a: NbtAccounter) -> () fails { NbtError } {
+    if a.depth <= 0 { fail NbtError.DepthUnderflow }
+    a.depth = a.depth - 1
+}
+
+// Unwinding cleanup for `defer`; depth was checked when it was pushed.
+pub fn NbtAccounter.release_depth(mut a: NbtAccounter) {
+    if a.depth > 0 { a.depth = a.depth - 1 }
+}
+
+pub fn NbtAccounter.usage(a: NbtAccounter) -> i64 { a.usage }
+
+pub fn NbtAccounter.quota(a: NbtAccounter) -> i64 { a.quota }
+
+pub fn NbtAccounter.depth(a: NbtAccounter) -> i32 { a.depth }

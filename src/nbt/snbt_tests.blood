@@ -1,0 +1,206 @@
+namespace minecraft.nbt
+
+test "snbt parses booleans and bare strings" {
+    assert parse_snbt("true")? == Tag.Byte(1)
+    assert parse_snbt("TRUE")? == Tag.Byte(1)
+    assert parse_snbt("false")? == Tag.Byte(0)
+    assert parse_snbt("FaLsE")? == Tag.Byte(0)
+    assert parse_snbt("truee")? == Tag.String("truee")
+    assert parse_snbt("bool")? == Tag.String("bool")
+    assert parse_snbt("uuid")? == Tag.String("uuid")
+    assert parse_snbt("a-b.c+d_e")? == Tag.String("a-b.c+d_e")
+}
+
+test "snbt parses integer literals and suffixes" {
+    assert parse_snbt("42")? == Tag.Int(42)
+    assert parse_snbt("+42")? == Tag.Int(42)
+    assert parse_snbt("-42")? == Tag.Int(-42)
+    assert parse_snbt("0")? == Tag.Int(0)
+    assert parse_snbt("1_000")? == Tag.Int(1000)
+    assert parse_snbt("1__2")? == Tag.Int(12)
+    assert parse_snbt("0b101")? == Tag.Int(5)
+    assert parse_snbt("0x1f")? == Tag.Int(31)
+    assert parse_snbt("0xFFFFFFFF")? == Tag.Int(-1)
+    assert parse_snbt("0b")? == Tag.Byte(0)
+    assert parse_snbt("1b")? == Tag.Byte(1)
+    assert parse_snbt("1ub")? == Tag.Byte(1)
+    assert parse_snbt("1s")? == Tag.Short(1)
+    assert parse_snbt("1i")? == Tag.Int(1)
+    assert parse_snbt("1l")? == Tag.Long(1)
+    assert parse_snbt("1sb")? == Tag.Byte(1)
+    assert parse_snbt("1ss")? == Tag.Short(1)
+    assert parse_snbt("1si")? == Tag.Int(1)
+    assert parse_snbt("1sl")? == Tag.Long(1)
+    assert parse_snbt("-128sb")? == Tag.Byte(-128)
+    assert parse_snbt("127sb")? == Tag.Byte(127)
+    assert parse_snbt("255ub")? == Tag.Byte(-1)
+    assert parse_snbt("65535us")? == Tag.Short(-1)
+    assert parse_snbt("4294967295ui")? == Tag.Int(-1)
+    assert parse_snbt("18446744073709551615ul")? == Tag.Long(-1)
+    assert parse_snbt("-9223372036854775808l")? == Tag.Long(std.i64.MIN)
+    assert parse_snbt("9223372036854775807l")? == Tag.Long(std.i64.MAX)
+}
+
+test "snbt parses floats and whitespace between tokens" {
+    assert parse_snbt("1.5")? == Tag.Double(1.5)
+    assert parse_snbt("1.5f")? == Tag.Float(1.5)
+    assert parse_snbt("1f")? == Tag.Float(1.0)
+    assert parse_snbt("1d")? == Tag.Double(1.0)
+    assert parse_snbt("1e5")? == Tag.Double(100000.0)
+    assert parse_snbt("1e5f")? == Tag.Float(100000.0)
+    assert parse_snbt(".5")? == Tag.Double(0.5)
+    assert parse_snbt("1.")? == Tag.Double(1.0)
+    assert parse_snbt("-0.0")? == Tag.Double(-0.0)
+    assert parse_snbt("1_0.5")? == Tag.Double(10.5)
+    assert parse_snbt("1 . 5 e 1")? == Tag.Double(15.0)
+    assert parse_snbt("1 f")? == Tag.Float(1.0)
+    assert parse_snbt("- 5")? == Tag.Int(-5)
+    assert parse_snbt("0 b 1")? == Tag.Int(1)
+    assert parse_snbt("0 x 10")? == Tag.Int(16)
+}
+
+test "snbt rejects malformed and out of range numbers" {
+    for bad in [
+        "01", "0_1", "-0x1", "0x", "1e", "1e999", "1.0e999f",
+        "256b", "128sb", "-129sb", "32768s", "65536us",
+        "2147483648", "4294967296ui", "9223372036854775808",
+        "-9223372036854775809", "+", "-", ".", "1e5s", "12abc",
+    ] {
+        let r = try parse_snbt(bad)
+        assert r is .Err(NbtError.Snbt { .. })
+    }
+}
+
+test "snbt parses quoted strings and escapes" {
+    assert parse_snbt("\"hello\"")? == Tag.String("hello")
+    assert parse_snbt("'hello'")? == Tag.String("hello")
+    assert parse_snbt("\"\"")? == Tag.String("")
+    assert parse_snbt("''")? == Tag.String("")
+    assert parse_snbt("\"a'b\"")? == Tag.String("a'b")
+    assert parse_snbt("'a\"b'")? == Tag.String("a\"b")
+    assert parse_snbt("\"a\\\"b\"")? == Tag.String("a\"b")
+    assert parse_snbt("'a\\'b'")? == Tag.String("a'b")
+    assert parse_snbt("\"a\\\\b\"")? == Tag.String("a\\b")
+    assert parse_snbt("\"a\\tb\\n\"")? == Tag.String("a\tb\n")
+
+    let expected = "a${std.text.from_scalar(0x08)}b ABC"
+    assert parse_snbt("\"a\\bb\\s\\x41\\u0042\\U00000043\"")? == Tag.String(expected)
+    assert parse_snbt("\"\\ x41\"")? == Tag.String("A")
+    assert parse_snbt("\"tab\tinside\"")? == Tag.String("tab\tinside")
+    assert parse_snbt("\"line\ninside\"")? == Tag.String("line\ninside")
+}
+
+test "snbt rejects malformed quoted strings" {
+    for bad in [
+        "\"unclosed", "'unclosed", "\"\\z\"", "\"\\x4\"", "\"\\u123\"",
+        "\"\\uD800\"", "\"\\U00110000\"", "\"\\N{LATIN SMALL LETTER A}\"",
+        "\"ends with backslash\\",
+    ] {
+        let r = try parse_snbt(bad)
+        assert r is .Err(NbtError.Snbt { .. })
+    }
+}
+
+test "snbt parses compounds with keys and trailing commas" {
+    let parsed = parse_snbt(" { a : 1 , b : 2b , \"c d\" : \"x\" , } ")?
+    let expected = compound_with([
+        ("a", Tag.Int(1)),
+        ("b", Tag.Byte(2)),
+        ("c d", Tag.String("x")),
+    ])
+    assert parsed == expected
+    assert parse_snbt("{}")? == Tag.empty_compound()
+    assert parse_snbt("{ true : 1 , 1a : 2 }")? == compound_with([
+        ("true", Tag.Int(1)),
+        ("1a", Tag.Int(2)),
+    ])
+    assert parse_snbt("{a:1,a:2}")? == compound_with([("a", Tag.Int(2))])
+    assert parse_snbt("{\"\\u0041\":1}")? == compound_with([("A", Tag.Int(1))])
+}
+
+test "snbt rejects malformed compounds" {
+    for bad in [
+        "{", "{a:1", "{a:1 b:2}", "{a 1}", "{:1}", "{a:}", "{\"\":1}",
+        "{,}", "{a:1,,b:2}",
+    ] {
+        let r = try parse_snbt(bad)
+        assert r is .Err(NbtError.Snbt { .. })
+    }
+}
+
+test "snbt parses lists and typed arrays" {
+    assert parse_snbt("[1,2b,3.0,\"x\"]")? == Tag.List([
+        Tag.Int(1), Tag.Byte(2), Tag.Double(3.0), Tag.String("x"),
+    ])
+    assert parse_snbt("[]")? == Tag.List(Vec.new<Tag>())
+    assert parse_snbt("[1,2,]")? == Tag.List([Tag.Int(1), Tag.Int(2)])
+    assert parse_snbt("[ B ]")? == Tag.List([Tag.String("B")])
+    assert parse_snbt("[B;1,-2b,255ub]")? == Tag.ByteArray([1, -2, -1])
+    assert parse_snbt("[I;1b,2s,3,255ub]")? == Tag.IntArray([1, 2, 3, -1])
+    assert parse_snbt("[L;1b,2s,3,4l,255ub]")? == Tag.LongArray([1, 2, 3, 4, -1])
+    assert parse_snbt("[B;]")? == Tag.ByteArray(Vec.new<i8>())
+    assert parse_snbt("[I;]")? == Tag.IntArray(Vec.new<i32>())
+    assert parse_snbt("[L;]")? == Tag.LongArray(Vec.new<i64>())
+    assert parse_snbt("[B;1,]")? == Tag.ByteArray([1])
+    assert parse_snbt("[ B ; 1 ]")? == Tag.ByteArray([1])
+}
+
+test "snbt rejects malformed lists and arrays" {
+    for bad in [
+        "[", "[1", "[1 2]", "[,]", "[1,,2]", "[B;1s]", "[B;1.5]",
+        "[I;1l]", "[L;1f]", "[B;,1]", "[B;x]", "[B;256ub]",
+    ] {
+        let r = try parse_snbt(bad)
+        assert r is .Err(NbtError.Snbt { .. })
+    }
+}
+
+test "snbt builtins bool and uuid" {
+    assert parse_snbt("bool(true)")? == Tag.Byte(1)
+    assert parse_snbt("bool(false)")? == Tag.Byte(0)
+    assert parse_snbt("bool(1)")? == Tag.Byte(1)
+    assert parse_snbt("bool(0)")? == Tag.Byte(0)
+    assert parse_snbt("bool(2.5)")? == Tag.Byte(1)
+    assert parse_snbt("bool(-0.0f)")? == Tag.Byte(0)
+    assert parse_snbt("bool (1)")? == Tag.Byte(1)
+
+    assert parse_snbt("uuid(\"00000001-0002-0003-0004-000000000005\")")? == Tag.IntArray([1, 131075, 262144, 5])
+    assert parse_snbt("uuid(\"ffffffff-ffff-ffff-ffff-ffffffffffff\")")? == Tag.IntArray([-1, -1, -1, -1])
+    assert parse_snbt("uuid(\"1-0-0-0-0\")")? == Tag.IntArray([1, 0, 0, 0])
+    assert parse_snbt("uuid(\"+1-0-0-0-0\")")? == Tag.IntArray([1, 0, 0, 0])
+    assert parse_snbt("uuid(\"ffffffff-0-0-0-0\")")? == Tag.IntArray([-1, 0, 0, 0])
+    assert parse_snbt("uuid(\"100000000-0-0-0-0\")")? == Tag.IntArray([0, 0, 0, 0])
+    assert parse_snbt("uuid(\"0-0-0-1-000000000002\")")? == Tag.IntArray([0, 0, 65536, 2])
+    assert parse_snbt("uuid(\"0-0-0-0-ffffffffffff\")")? == Tag.IntArray([0, 0, 65535, -1])
+    assert parse_snbt("uuid(\"0000000000000001-0-0-0-0\")")? == Tag.IntArray([1, 0, 0, 0])
+    assert parse_snbt("{u:uuid(\"1-0-0-0-0\")}")? == compound_with([("u", Tag.IntArray([1, 0, 0, 0]))])
+}
+
+test "snbt rejects invalid builtins and uuids" {
+    for bad in [
+        "bool()", "bool(1,2)", "bool(\"true\")", "bool([1])",
+        "uuid()", "uuid(1)", "uuid(\"x\")", "uuid(\"1-0-0-0\")",
+        "uuid(\"1-0-0-0-0-0\")", "uuid(\" 1-0-0-0-0\")",
+        "uuid(\"1_0-0-0-0-0\")", "uuid(\"0x1-0-0-0-0\")",
+        "uuid(\"10000000000000000-0-0-0-0\")",
+        "uuid(\"ffffffffffffffff-0-0-0-0\")",
+        "UUID(\"1-0-0-0-0\")", "foo(1)",
+    ] {
+        let r = try parse_snbt(bad)
+        assert r is .Err(NbtError.Snbt { .. })
+    }
+}
+
+test "snbt full parse rejects trailing input and compound requires map" {
+    let r = try parse_snbt("1 2")
+    assert r is .Err(NbtError.Snbt { .. })
+    let r2 = try parse_snbt("")
+    assert r2 is .Err(NbtError.Snbt { .. })
+    assert parse_snbt_compound("{a:1}")? == compound_with([("a", Tag.Int(1))])
+    let r3 = try parse_snbt_compound("1")
+    assert r3 is .Err(NbtError.Snbt { .. })
+    let r4 = try parse_snbt_compound("[1]")
+    assert r4 is .Err(NbtError.Snbt { .. })
+    let r5 = try parse_snbt_compound("{a:1} x")
+    assert r5 is .Err(NbtError.Snbt { .. })
+}
