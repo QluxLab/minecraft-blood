@@ -1,8 +1,10 @@
 # core module
 
 Port of `net.minecraft.core`: `Lifecycle`, `RegistrationInfo`, `IdMapper`,
-`Holder`/`HolderRef`, `HolderSet`, and the non-intrusive `MappedRegistry`
-subset, plus the `component/` subdirectory (`DataComponentType`,
+`Holder`/`HolderRef`, `HolderSet`, the non-intrusive `MappedRegistry`
+subset, and `UUIDUtil`'s offline-UUID factory (`uuid_util.blood`; its
+codecs and wire readers stay deferred with the Codec framework and network
+layer), plus the `component/` subdirectory (`DataComponentType`,
 `DataComponentMap`, `DataComponentPatch`, and the 36-type `DataComponents`
 table). Tests run standalone in `core_tests.blood` and
 `component/component_tests.blood`.

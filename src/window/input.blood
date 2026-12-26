@@ -195,13 +195,14 @@ pub fn MouseButtonEvent.has_control_down(e: MouseButtonEvent) -> bool {
 }
 
 // Upstream: PreeditEvent.java -- IME composition state, consumed by the text
-// field widget. Deviations from upstream, both forced by the wire:
+// field widget. Deviations from upstream, forced by the wire:
 // - Upstream counts UTF-16 indices and takes a null text for "no event"; the
 //   pkg/ui wire sends UTF-8 byte offsets (char boundaries by contract) and
 //   empty text for "none", so the factory returns an Option and splits at
 //   byte offsets. The split logic itself mirrors upstream exactly.
-// - toFormattedText() is not ported: rendering preedit needs the Component /
-//   text system, which the port does not have yet.
+// toFormattedText is ported below as to_formatted_text against
+// minecraft.text (Component/Style); the widget that renders it lands with
+// the GUI module.
 pub struct PreeditEvent {
     pub full_text: str,
     pub caret_position: u64,
@@ -244,4 +245,28 @@ pub fn PreeditEvent.from_sdl_text_editing(text: str, selection_start: i64, selec
         blocks.push(text.clone())
     }
     .Some(PreeditEvent { full_text: text.clone(), caret_position: caret.to_u64(), blocks, focused_block })
+}
+
+// Upstream: PreeditEvent.toFormattedText(Style). Mirrors upstream exactly,
+// quirks included: the multi-block branch calls withStyle on a part and
+// discards the result, so only the single-block branch actually applies the
+// focused style. The discarded copy goes through Component.to_copy because
+// the original part is appended below.
+pub fn PreeditEvent.to_formatted_text(e: PreeditEvent, focused_style: minecraft.text.Style) -> minecraft.text.Component {
+    let block_count = e.blocks.len()
+    if block_count == 1 {
+        let single = minecraft.text.Component.literal(e.blocks[0].clone())
+        return minecraft.text.Component.with_style(single, focused_style)
+    }
+    let result = minecraft.text.Component.empty()
+    let i: u64 = 0
+    while i < block_count {
+        let part = minecraft.text.Component.literal(e.blocks[i].clone())
+        if i == e.focused_block {
+            let _ = minecraft.text.Component.with_style(minecraft.text.Component.to_copy(part), focused_style)
+        }
+        minecraft.text.Component.append(mut result, part)
+        i += 1
+    }
+    result
 }

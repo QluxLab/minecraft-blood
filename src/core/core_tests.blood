@@ -1,8 +1,8 @@
 
 namespace minecraft.core
 
-// Tests for lifecycle, registration_info, id_mapper, holder, holder_set and
-// mapped_registry. Conventions exercised here: `mut` at the call site for
+// Tests for lifecycle, registration_info, id_mapper, holder, holder_set,
+// mapped_registry and uuid_util. Conventions exercised here: `mut` at the call site for
 // functions whose parameter is `mut` (they mutate the caller's value in
 // place); `?? sentinel` for fails calls; annotated results for generic
 // fails calls; exhaustive catch arms for variant checks.
@@ -170,4 +170,17 @@ test "mapped registry: experimental info marks the registry experimental" {
     let r: MappedRegistry<i32> = MappedRegistry.new(reg_key.clone(), Lifecycle.Stable)
     MappedRegistry.register(mut r, stone.clone(), 1, RegistrationInfo.of(Lifecycle.Experimental))?
     assert MappedRegistry.registry_lifecycle_of(r) == Lifecycle.Experimental
+}
+
+test "uuid util: offline player uuid matches java" {
+    // Goldens: a JDK 25 run of java.util.UUID.nameUUIDFromBytes over
+    // "OfflinePlayer:" + name (UTF-8); work/goldens/GenOfflineUuid.java
+    // generated them and verifies nameUUIDFromBytes equals the manual MD5
+    // assembly (with the RFC 4122 version/variant bits) the port performs.
+    assert UUIDUtil.create_offline_player_uuid("Dinnerbone") == "4d258a81-2358-3084-8166-05b9faccad80"
+    assert UUIDUtil.create_offline_player_uuid("Notch") == "b50ad385-829d-3141-a216-7e7d7539ba7f"
+    assert UUIDUtil.create_offline_player_uuid("") == "fc5bc365-aedf-30a8-8b89-04e462e29bde"
+    assert UUIDUtil.create_offline_player_uuid("jeb_") == "a762f560-4fce-3236-812a-b80efff0b62b"
+    assert UUIDUtil.create_offline_player_uuid("\u{fc}nicode\u{2713}") == "daec0e37-041d-3e5b-8f44-60082924a8f8"
+    assert UUIDUtil.create_offline_player_uuid("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx") == "06f75d59-acf7-3c1a-a5b1-4c678e94f6be"
 }
