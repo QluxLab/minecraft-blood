@@ -1,0 +1,266 @@
+namespace minecraft.nbt
+
+priv fn utils_test_list(tag: Tag, name: str) -> Vec<Tag> {
+    match tag.get(name) {
+        .Some(value) => match value {
+            .List(items) => items.clone(),
+            _ => Vec.new<Tag>(),
+        },
+        .None => Vec.new<Tag>(),
+    }
+}
+
+priv fn utils_test_strings(tag: Tag, name: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for item in utils_test_list(tag, name) {
+        match item.clone().as_string() {
+            .Some(value) => out.push(value),
+            .None => {}
+        }
+    }
+    out
+}
+
+test "compare_nbt handles nulls, types, compounds and partial lists" {
+    assert compare_nbt(.None, .None, false)
+    assert compare_nbt(.None, .Some(Tag.Int(1)), false)
+    assert !compare_nbt(.Some(Tag.Int(1)), .None, false)
+    assert compare_nbt(.Some(Tag.Int(1)), .Some(Tag.Int(1)), false)
+    assert !compare_nbt(.Some(Tag.Int(1)), .Some(Tag.Byte(1)), false)
+
+    let expected = compound_with([
+        ("a", Tag.Int(1)),
+        ("nested", compound_with([("b", Tag.String("x"))])),
+    ])
+    let actual = compound_with([
+        ("a", Tag.Int(1)),
+        ("extra", Tag.Byte(2)),
+        ("nested", compound_with([("c", Tag.Byte(3)), ("b", Tag.String("x"))])),
+    ])
+    assert compare_nbt(.Some(expected.clone()), .Some(actual), false)
+    let missing = compound_with([("a", Tag.Int(1))])
+    assert !compare_nbt(.Some(expected), .Some(missing), false)
+
+    let list = Tag.List([Tag.Int(1), Tag.Int(2)])
+    let reordered = Tag.List([Tag.Int(2), Tag.Int(3), Tag.Int(1)])
+    assert compare_nbt(.Some(list.clone()), .Some(reordered.clone()), true)
+    assert !compare_nbt(.Some(list.clone()), .Some(reordered), false)
+    assert !compare_nbt(.Some(Tag.List([Tag.Int(1), Tag.Int(2)])), .Some(Tag.List([Tag.Int(1)])), true)
+    assert !compare_nbt(.Some(Tag.List([])), .Some(Tag.List([Tag.Int(1)])), true)
+    assert compare_nbt(.Some(Tag.List([])), .Some(Tag.List([])), true)
+}
+
+test "data version helpers read, add and default" {
+    let root = compound_with([("x", Tag.Int(1))])
+    assert get_data_version(root) == -1
+    assert get_data_version_or(root, 77) == 77
+    let versioned = add_data_version(root.clone(), 42)?
+    assert get_data_version(versioned) == 42
+    assert get_data_version_or(versioned, 77) == 42
+    let current = add_current_data_version(root)?
+    assert get_data_version(current) == CURRENT_DATA_VERSION
+    let bad = try add_data_version(Tag.Int(1), 1)
+    assert bad is .Err(NbtError.RootNotCompound)
+}
+
+test "block state packing uses versioned field names and sorted properties" {
+    let modern = compound_with([
+        ("id", Tag.String("minecraft:oak_stairs")),
+        ("properties", compound_with([("half", Tag.String("bottom")), ("facing", Tag.String("north"))])),
+    ])
+    assert pack_block_state(modern.clone(), 5136)? == "minecraft:oak_stairs{facing:north,half:bottom}"
+    assert pack_block_state(compound_with([("id", Tag.String("minecraft:air"))]), 5136)? == "minecraft:air"
+    assert pack_block_state(compound_with([("id", Tag.String("minecraft:air")), ("properties", compound_with([]))]), 5136)? == "minecraft:air{}"
+    let missing = try pack_block_state(compound_with([("properties", Tag.String("x"))]), 5136)
+    assert missing is .Err(NbtError.MissingValue { .. })
+
+    let legacy = compound_with([
+        ("Name", Tag.String("minecraft:oak_stairs")),
+        ("Properties", compound_with([("facing", Tag.String("north")), ("half", Tag.String("bottom"))])),
+    ])
+    assert pack_block_state(legacy, 5005)? == "minecraft:oak_stairs{facing:north,half:bottom}"
+}
+
+test "block state unpacking handles properties, legacy fields and bad braces" {
+    let modern = unpack_block_state("minecraft:oak_stairs{facing:north,half:bottom}", 5136)?
+    assert modern == compound_with([
+        ("id", Tag.String("minecraft:oak_stairs")),
+        ("properties", compound_with([("facing", Tag.String("north")), ("half", Tag.String("bottom"))])),
+    ])
+    let legacy = unpack_block_state("minecraft:oak_stairs{facing:north}", 5005)?
+    assert legacy == compound_with([
+        ("Name", Tag.String("minecraft:oak_stairs")),
+        ("Properties", compound_with([("facing", Tag.String("north"))])),
+    ])
+    assert unpack_block_state("minecraft:air{}", 5136)? == compound_with([("id", Tag.String("minecraft:air"))])
+    assert unpack_block_state("minecraft:air{", 5136)? == compound_with([("id", Tag.String("minecraft:air"))])
+    let with_colon = unpack_block_state("a{x:1:2,y:3,bad}", 5136)?
+    assert with_colon == compound_with([
+        ("id", Tag.String("a")),
+        ("properties", compound_with([("x", Tag.String("1:2")), ("y", Tag.String("3"))])),
+    ])
+    let bad = try unpack_block_state("a{b", 5136)
+    assert bad is .Err(NbtError.InvalidBlockState)
+}
+
+test "structure template packing deflates palette and sorts blocks and entities" {
+    let palette = Tag.List([
+        compound_with([("id", Tag.String("minecraft:stone"))]),
+        compound_with([
+            ("id", Tag.String("minecraft:oak_stairs")),
+            ("properties", compound_with([("facing", Tag.String("north")), ("half", Tag.String("bottom"))])),
+        ]),
+    ])
+    let block_a = compound_with([("pos", Tag.List([Tag.Int(10), Tag.Int(5), Tag.Int(3)])), ("state", Tag.Byte(1))])
+    let block_b = compound_with([("pos", Tag.List([Tag.Int(1), Tag.Int(5), Tag.Int(3)])), ("state", Tag.Int(0))])
+    let block_c = compound_with([("pos", Tag.List([Tag.Int(4), Tag.Int(2), Tag.Int(3)])), ("state", Tag.Int(1))])
+    let block_d = compound_with([("pos", Tag.List([Tag.Int(4), Tag.Int(2), Tag.Int(1)])), ("state", Tag.Int(0))])
+    let block_last = compound_with([("label", Tag.String("no_pos")), ("state", Tag.Int(0))])
+    let entity_a = compound_with([("id", Tag.String("a")), ("pos", Tag.List([Tag.Double(1.0), Tag.Double(2.0), Tag.Double(3.0)]))])
+    let entity_b = compound_with([("id", Tag.String("b")), ("pos", Tag.List([Tag.Double(9.0), Tag.Double(1.0), Tag.Double(9.0)]))])
+    let entity_c = compound_with([("id", Tag.String("c")), ("pos", Tag.List([Tag.Double(0.0), Tag.Double(2.0), Tag.Double(1.0)]))])
+
+    let template = add_data_version(compound_with([
+        ("palette", palette.clone()),
+        ("blocks", Tag.List([block_a.clone(), block_b.clone(), block_c.clone(), block_d.clone(), block_last.clone(), Tag.Int(1)])),
+        ("entities", Tag.List([entity_a.clone(), Tag.String("drop"), entity_b.clone(), entity_c.clone()])),
+    ]), 5136)?
+    let packed = pack_structure_template(template)?
+
+    assert packed.get("blocks") is .None
+    let data = utils_test_list(packed.clone(), "data")
+    assert data.len() == 5
+    assert data[0].get("pos") == .Some(Tag.List([Tag.Int(4), Tag.Int(2), Tag.Int(1)]))
+    assert data[0].get("state") == .Some(Tag.String("minecraft:stone"))
+    assert data[1].get("pos") == .Some(Tag.List([Tag.Int(4), Tag.Int(2), Tag.Int(3)]))
+    assert data[1].get("state") == .Some(Tag.String("minecraft:oak_stairs{facing:north,half:bottom}"))
+    assert data[2].get("pos") == .Some(Tag.List([Tag.Int(1), Tag.Int(5), Tag.Int(3)]))
+    assert data[2].get("state") == .Some(Tag.String("minecraft:stone"))
+    assert data[3].get("pos") == .Some(Tag.List([Tag.Int(10), Tag.Int(5), Tag.Int(3)]))
+    assert data[3].get("state") == .Some(Tag.String("minecraft:oak_stairs{facing:north,half:bottom}"))
+    assert data[4].get("label") == .Some(Tag.String("no_pos"))
+
+    let entities = utils_test_list(packed.clone(), "entities")
+    assert entities.len() == 3
+    assert entities[0].get("id") == .Some(Tag.String("b"))
+    assert entities[1].get("id") == .Some(Tag.String("c"))
+    assert entities[2].get("id") == .Some(Tag.String("a"))
+    assert utils_test_strings(packed.clone(), "palette") == [
+        "minecraft:stone",
+        "minecraft:oak_stairs{facing:north,half:bottom}",
+    ]
+
+    let unpacked = unpack_structure_template(packed.clone())?
+    assert unpacked.get("data") is .None
+    let restored_blocks = utils_test_list(unpacked.clone(), "blocks")
+    assert restored_blocks.len() == 5
+    assert restored_blocks[0].get("pos") == .Some(Tag.List([Tag.Int(4), Tag.Int(2), Tag.Int(1)]))
+    assert restored_blocks[0].get("state") == .Some(Tag.Int(0))
+    assert restored_blocks[1].get("state") == .Some(Tag.Int(1))
+    assert restored_blocks[4].get("label") == .Some(Tag.String("no_pos"))
+    assert unpacked.get("palette") == .Some(palette)
+    assert utils_test_list(unpacked.clone(), "entities") == [entity_b, entity_c, entity_a]
+
+    let through_snbt = snbt_to_structure(structure_to_snbt(template)?)?
+    assert through_snbt == unpacked
+}
+
+test "structure template legacy version round-trips with Name and Properties" {
+    let palette = Tag.List([
+        compound_with([
+            ("Name", Tag.String("minecraft:oak_stairs")),
+            ("Properties", compound_with([("facing", Tag.String("north"))])),
+        ]),
+    ])
+    let block = compound_with([("pos", Tag.List([Tag.Int(0), Tag.Int(0), Tag.Int(0)])), ("state", Tag.Int(0))])
+    let template = add_data_version(compound_with([
+        ("palette", palette.clone()),
+        ("blocks", Tag.List([block])),
+    ]), 5005)?
+    let packed = pack_structure_template(template)?
+    assert utils_test_strings(packed.clone(), "palette") == ["minecraft:oak_stairs{facing:north}"]
+    let unpacked = unpack_structure_template(packed)?
+    assert unpacked.get("palette") == .Some(palette)
+    assert get_data_version(unpacked) == 5005
+}
+
+test "structure template palettes variant packs and unpacks" {
+    let stone = compound_with([("id", Tag.String("minecraft:stone"))])
+    let stairs_north = compound_with([
+        ("id", Tag.String("minecraft:oak_stairs")),
+        ("properties", compound_with([("facing", Tag.String("north"))])),
+    ])
+    let stairs_south = compound_with([
+        ("id", Tag.String("minecraft:oak_stairs")),
+        ("properties", compound_with([("facing", Tag.String("south"))])),
+    ])
+    let palettes = Tag.List([
+        Tag.List([stone.clone(), stairs_north.clone()]),
+        Tag.List([stone.clone(), stairs_south.clone()]),
+    ])
+    let block = compound_with([("pos", Tag.List([Tag.Int(0), Tag.Int(0), Tag.Int(0)])), ("state", Tag.Int(0))])
+    let template = add_data_version(compound_with([
+        ("palettes", palettes),
+        ("blocks", Tag.List([block])),
+    ]), 5136)?
+    let packed = pack_structure_template(template)?
+    assert utils_test_strings(packed.clone(), "palette") == [
+        "minecraft:stone",
+        "minecraft:oak_stairs{facing:north}",
+    ]
+    let packed_palettes = utils_test_list(packed.clone(), "palettes")
+    assert packed_palettes.len() == 2
+    assert packed_palettes[0].get("minecraft:stone") == .Some(Tag.String("minecraft:stone"))
+    assert packed_palettes[1].get("minecraft:oak_stairs{facing:north}") == .Some(Tag.String("minecraft:oak_stairs{facing:south}"))
+
+    let unpacked = unpack_structure_template(packed)?
+    assert unpacked.get("palette") is .None
+    let restored = utils_test_list(unpacked, "palettes")
+    assert restored.len() == 2
+    assert restored[0] == Tag.List([stone.clone(), stairs_north.clone()])
+    assert restored[1] == Tag.List([Tag.Compound(match stone { .Compound(map) => map.clone(), _ => std.Map.new<str, Tag>() }), stairs_south])
+}
+
+test "structure template errors for bad palettes and blocks" {
+    let root = compound_with([("palette", Tag.List([Tag.String("a"), Tag.String("a")]))])
+    let duplicate = try unpack_structure_template(root)
+    assert duplicate is .Err(NbtError.DuplicatePaletteKey { .. })
+
+    let missing_entry = compound_with([
+        ("palette", Tag.List([Tag.String("a")])),
+        ("data", Tag.List([compound_with([("state", Tag.String("b"))])])),
+    ])
+    let missing = try unpack_structure_template(missing_entry)
+    assert missing is .Err(NbtError.MissingPaletteEntry { .. })
+
+    let missing_state = compound_with([
+        ("palette", Tag.List([Tag.String("a")])),
+        ("data", Tag.List([compound_with([("pos", Tag.IntArray([0, 0, 0]))])])),
+    ])
+    let no_state = try unpack_structure_template(missing_state)
+    assert no_state is .Err(NbtError.MissingValue { .. })
+
+    let bad_block = compound_with([
+        ("palette", Tag.List([Tag.String("a")])),
+        ("data", Tag.List([Tag.Int(1)])),
+    ])
+    let bad = try unpack_structure_template(bad_block)
+    assert bad is .Err(NbtError.MissingCompound)
+
+    let missing_old_key = compound_with([
+        ("palette", Tag.List([Tag.String("a")])),
+        ("palettes", Tag.List([compound_with([("b", Tag.String("a"))])])),
+    ])
+    let old_key = try unpack_structure_template(missing_old_key)
+    assert old_key is .Err(NbtError.MissingValue { .. })
+
+    let bad_pack = try pack_structure_template(Tag.Int(1))
+    assert bad_pack is .Err(NbtError.RootNotCompound)
+    let bad_unpack = try unpack_structure_template(Tag.Int(1))
+    assert bad_unpack is .Err(NbtError.RootNotCompound)
+    let bad_block_state = try pack_structure_template(add_data_version(compound_with([
+        ("palette", Tag.List([compound_with([("properties", Tag.String("x"))])])),
+        ("blocks", Tag.List([])),
+    ]), 5136)?)
+    assert bad_block_state is .Err(NbtError.MissingValue { .. })
+}

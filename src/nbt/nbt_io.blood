@@ -73,6 +73,29 @@ pub fn read_compressed_nbt_with(bytes: [u8], mut acc: NbtAccounter) -> Tag fails
     read_nbt_with(decoded.view_of(), mut acc)?
 }
 
+pub fn read_nbt_file(path: str) -> Option<Tag> needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let bytes = std.sys.Fs.read(path)?
+    let acc = NbtAccounter.unlimited_heap()
+    let tag = read_nbt_with(bytes.view_of(), mut acc)?
+    .Some(tag)
+}
+
+pub fn read_compressed_nbt_file(path: str, mut acc: NbtAccounter) -> Tag needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    read_compressed_nbt_with(bytes.view_of(), mut acc)?
+}
+
+pub fn write_compressed_nbt_file(tag: Tag, path: str) needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    let bytes = write_compressed_nbt(tag)?
+    std.sys.Fs.write(path, bytes)?
+}
+
+pub fn write_nbt_file(tag: Tag, path: str) needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    let bytes = write_nbt(tag)?
+    std.sys.Fs.write(path, bytes)?
+}
+
 pub fn write_nbt(tag: Tag) -> Vec<u8> fails { NbtError } {
     match tag {
         .Compound(_) => {

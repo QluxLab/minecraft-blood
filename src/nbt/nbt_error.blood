@@ -16,4 +16,17 @@ pub enum NbtError {
     CompressionFailed
     RootNotCompound
     Snbt { message: str }
+    NotNumber
+    NotString
+    NotList
+    NotMap
+    NotByteArray
+    NotIntArray
+    NotLongArray
+    NonStringKey { partial: Option<Tag> }
+    MissingValue { key: str }
+    MissingCompound
+    MissingPaletteEntry { state: str }
+    InvalidBlockState
+    DuplicatePaletteKey { key: str }
 }
