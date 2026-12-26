@@ -1,0 +1,320 @@
+namespace minecraft.text
+
+// JSON-layer tests for ComponentSerialization: the observable shorthand and
+// object forms, round trips, and the error cases whose messages the
+// reference provides. The codec framework's own wording is unported (see
+// component_serialization.blood), so framework-worded sites assert the
+// port's descriptive variants.
+//
+// Catch arms must produce the try's value type, so every error-detail
+// assertion captures into an outer local and asserts after; `_ => ?`
+// passes any other error on (failing the test with it).
+
+// parse_strict returns Option; the round-trip asserts compare values, and a
+// parse failure here would mismatch anyway.
+fn json_of(text: str) -> minecraft.util.JsonValue {
+    match minecraft.util.JsonValue.parse_strict(text) {
+        .Some(v) => v,
+        .None => minecraft.util.JsonValue.Null,
+    }
+}
+
+test "string shorthand collapses and decodes" {
+    let decoded = ComponentSerialization.decode_json("\"hello\"")?
+    assert decoded == Component.literal("hello")
+    // Encode collapses a plain, sibling-less, style-less component to a
+    // bare JSON string.
+    let encoded = ComponentSerialization.encode(Component.literal("hello"))?
+    assert encoded == minecraft.util.JsonValue.Str("hello")
+    // A styled component does not collapse.
+    let styled = Component.with_format(Component.literal("hello"), .Bold)
+    assert ComponentSerialization.encode(styled)? == minecraft.util.JsonValue.Object([("text", minecraft.util.JsonValue.Str("hello")), ("style", minecraft.util.JsonValue.Object([("bold", minecraft.util.JsonValue.Bool(true))]))])
+}
+
+test "list form copies the first and appends the rest" {
+    let decoded = ComponentSerialization.decode_json("[\"a\", {\"text\": \"b\"}]")?
+    let expected = Component.literal("a")
+    Component.append(mut expected, Component.literal("b"))
+    assert decoded == expected
+    // nonEmptyList: an empty list fails "List must have contents".
+    let empty_err = false
+    let _ = try { ComponentSerialization.decode_json("[]")? } catch {
+        ComponentSerializationError.EmptyList => {
+            empty_err = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert empty_err
+}
+
+test "object form with extra and style" {
+    let decoded = ComponentSerialization.decode_json("{\"text\": \"a\", \"extra\": [{\"text\": \"b\"}], \"style\": {\"bold\": true}}")?
+    let expected = Component.literal("a")
+    Component.append(mut expected, Component.literal("b"))
+    Component.set_style(mut expected, Style.with_bold(Style.empty(), .Some(true)))
+    assert decoded == expected
+    // "extra" must be non-empty when present.
+    let empty_extra = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"a\", \"extra\": []}")? } catch {
+        ComponentSerializationError.EmptyList => {
+            empty_extra = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert empty_extra
+}
+
+test "translatable round trip with typed args" {
+    let json = "{\"translate\": \"opt.on\", \"fallback\": \"On %s\", \"with\": [\"x\", 5, true, 1.5]}"
+    let decoded = ComponentSerialization.decode_json(json)?
+    match decoded.contents {
+        .Translatable { key, fallback, args } => {
+            assert key == "opt.on"
+            assert fallback == .Some("On %s")
+            assert args.len() == 4
+            assert args[0] == .Str("x")
+            assert args[1] == .Int(5)
+            assert args[2] == .Bool(true)
+            match args[3] {
+                .Double(v) => assert v == 1.5,
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+    // Encode writes the same shape back (field order: translate, fallback,
+    // with, then extra/style when present).
+    let encoded = ComponentSerialization.encode(decoded)?
+    assert encoded == json_of(json)
+    // A component arg collapses to its string on encode.
+    let with_component = ComponentSerialization.decode_json("{\"translate\": \"k\", \"with\": [{\"text\": \"c\"}]}")?
+    let collapsed = ComponentSerialization.encode(with_component)?
+    assert collapsed == json_of("{\"translate\": \"k\", \"with\": [\"c\"]}")
+}
+
+test "lenient fallback accepts JSON null" {
+    let decoded = ComponentSerialization.decode_json("{\"translate\": \"k\", \"fallback\": null}")?
+    match decoded.contents {
+        .Translatable { fallback, .. } => assert fallback.is_none(),
+        _ => assert false,
+    }
+    // Encode omits an absent fallback.
+    assert ComponentSerialization.encode(decoded)? == json_of("{\"translate\": \"k\"}")
+}
+
+test "keybind and typed dispatch" {
+    assert ComponentSerialization.decode_json("{\"keybind\": \"key.jump\"}")? == Component.keybind("key.jump")
+    // "type" dispatches to the named contents codec.
+    assert ComponentSerialization.decode_json("{\"type\": \"text\", \"text\": \"x\"}")? == Component.literal("x")
+    // An object matching no portable contents fails the FuzzyCodec message.
+    let none = false
+    let _ = try { ComponentSerialization.decode_json("{\"foo\": \"bar\"}")? } catch {
+        ComponentSerializationError.NoMatchingContents => {
+            none = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert none
+    // The deferred contents fail NotPorted when named explicitly.
+    let captured: str = ""
+    let _ = try { ComponentSerialization.decode_json("{\"type\": \"score\", \"score\": {\"name\": \"x\"}}")? } catch {
+        ComponentSerializationError.NotPorted { what } => {
+            captured = what
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert captured == "score contents"
+}
+
+test "style fields round trip" {
+    let json = "{\"text\": \"x\", \"style\": {\"color\": \"red\", \"shadow_color\": -1, \"bold\": true, \"italic\": false, \"underlined\": true, \"strikethrough\": false, \"obfuscated\": true, \"insertion\": \"ins\", \"font\": \"minecraft:default\"}}"
+    let decoded = ComponentSerialization.decode_json(json)?
+    let s = decoded.style
+    assert s.color == .Some(TextColor.red())
+    assert s.shadow_color == .Some(-1)
+    assert s.bold == .Some(true)
+    assert s.italic == .Some(false)
+    assert s.obfuscated == .Some(true)
+    assert s.insertion == .Some("ins")
+    match s.font {
+        .Some(FontDescription.Resource { id }) => assert minecraft.resources.Identifier.to_string(id) == "minecraft:default",
+        _ => assert false,
+    }
+    assert ComponentSerialization.encode(decoded)? == json_of(json)
+}
+
+test "click and hover events decode and encode" {
+    let click = ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"run_command\", \"command\": \"!ping\"}}}")?
+    match click.style.click_event {
+        .Some(ClickEvent.RunCommand { command }) => assert command == "!ping",
+        _ => assert false,
+    }
+    let hover = ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"hover_event\": {\"action\": \"show_text\", \"value\": \"tip\"}}}")?
+    match hover.style.hover_event {
+        .Some(HoverEvent.ShowText { value }) => assert value == Component.literal("tip"),
+        _ => assert false,
+    }
+    assert ComponentSerialization.encode(hover)? == json_of("{\"text\": \"x\", \"style\": {\"hover_event\": {\"action\": \"show_text\", \"value\": \"tip\"}}}")
+    // open_url validates the scheme half of the URI.
+    let url = ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"open_url\", \"url\": \"https://example.com\"}}}")?
+    match url.style.click_event {
+        .Some(ClickEvent.OpenUrl { uri }) => assert uri == "https://example.com",
+        _ => assert false,
+    }
+}
+
+test "click event errors carry the reference messages" {
+    // Action.CODEC validates allowFromServer on decode; Action has no
+    // toString override, so the message prints the enum constant name.
+    let captured: str = ""
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"open_file\", \"path\": \"/etc\"}}}")? } catch {
+        ComponentSerializationError.ClickActionNotAllowed { action } => {
+            captured = action
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert captured == "OPEN_FILE"
+    // URI scheme rules.
+    let uri_captured: str = ""
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"open_url\", \"url\": \"ftp://example.com\"}}}")? } catch {
+        ComponentSerializationError.BadValue { detail } => {
+            uri_captured = detail
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert uri_captured == "Unsupported protocol in URI: ftp://example.com"
+    let missing = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"open_url\", \"url\": \"notaurl\"}}}")? } catch {
+        ComponentSerializationError.BadValue { detail } => {
+            assert detail == "Missing protocol in URI: notaurl"
+            missing = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert missing
+    // CHAT_STRING rejects the section sign and control characters.
+    let chat_char = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"run_command\", \"command\": \"a§b\"}}}")? } catch {
+        ComponentSerializationError.BadValue { detail } => {
+            assert detail == "Disallowed chat character: '§'"
+            chat_char = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert chat_char
+    // POSITIVE_INT for change_page.
+    let page_err = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"change_page\", \"page\": 0}}}")? } catch {
+        ComponentSerializationError.BadValue { detail } => {
+            assert detail == "Value must be positive: 0"
+            page_err = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert page_err
+    // Deferred actions.
+    let deferred: str = ""
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"click_event\": {\"action\": \"show_dialog\", \"dialog\": {}}}}")? } catch {
+        ComponentSerializationError.NotPorted { what } => {
+            deferred = what
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert deferred == "show_dialog click event"
+    let item_deferred: str = ""
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"hover_event\": {\"action\": \"show_item\", \"id\": \"minecraft:stone\"}}}")? } catch {
+        ComponentSerializationError.NotPorted { what } => {
+            item_deferred = what
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert item_deferred == "show_item hover event"
+}
+
+test "color and font field errors" {
+    let bad_name = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"color\": \"notacolor\"}}")? } catch {
+        ComponentSerializationError.BadValue { detail } => {
+            assert detail == "Invalid color name: notacolor"
+            bad_name = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert bad_name
+    let bad_hex = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"color\": \"#GGGGGG\"}}")? } catch {
+        ComponentSerializationError.BadValue { detail } => {
+            assert detail == "Invalid color value: #GGGGGG"
+            bad_hex = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert bad_hex
+    let out_of_range = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"color\": \"#1234567\"}}")? } catch {
+        ComponentSerializationError.BadValue { detail } => {
+            assert detail == "Color value out of range: #1234567"
+            out_of_range = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert out_of_range
+    // The shadow_color vector alternative is deferred.
+    let vector_form = false
+    let _ = try { ComponentSerialization.decode_json("{\"text\": \"x\", \"style\": {\"shadow_color\": [1.0, 0.5, 0.5, 0.5]}}")? } catch {
+        ComponentSerializationError.NotPorted { what } => {
+            assert what == "shadow_color vector form"
+            vector_form = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert vector_form
+}
+
+test "top level forms and parse failures" {
+    // Neither string, non-empty list, nor object.
+    let number = false
+    let _ = try { ComponentSerialization.decode_json("5")? } catch {
+        ComponentSerializationError.UnexpectedForm => {
+            number = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert number
+    let null_form = false
+    let _ = try { ComponentSerialization.decode_json("null")? } catch {
+        ComponentSerializationError.UnexpectedForm => {
+            null_form = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert null_form
+    // Strict JSON: trailing content fails.
+    let invalid = false
+    let _ = try { ComponentSerialization.decode_json("{invalid")? } catch {
+        ComponentSerializationError.InvalidJson => {
+            invalid = true
+            Component.empty()
+        }
+        _ => ?
+    }
+    assert invalid
+}
+

@@ -1,0 +1,134 @@
+namespace minecraft
+
+// Port of net.minecraft.ChatFormatting: the legacy formatting codes (§ plus
+// one letter) the text component style system still accepts. Java keeps each
+// constant as an enum entry carrying a char code; Blood has no char literals,
+// so codes are code points (u32) and `code`/`to_string` map them, following
+// the window/input.blood precedent.
+
+// Code points used below: '§'=0xA7 '0'=0x30 '9'=0x39 'A'=0x41 'Z'=0x5A
+// 'a'=0x61 'f'=0x66 'k'=0x6B 'o'=0x6F 'r'=0x72.
+
+@derive(Eq)
+pub enum ChatFormatting {
+    Black,
+    DarkBlue,
+    DarkGreen,
+    DarkAqua,
+    DarkRed,
+    DarkPurple,
+    Gold,
+    Gray,
+    DarkGray,
+    Blue,
+    Green,
+    Aqua,
+    Red,
+    LightPurple,
+    Yellow,
+    White,
+    Obfuscated,
+    Bold,
+    Strikethrough,
+    Underline,
+    Italic,
+    Reset,
+}
+
+pub const ChatFormatting.PREFIX_CODE: u32 = 0xA7
+
+pub fn ChatFormatting.code(f: ChatFormatting) -> u32 {
+    match f {
+        .Black => 0x30,
+        .DarkBlue => 0x31,
+        .DarkGreen => 0x32,
+        .DarkAqua => 0x33,
+        .DarkRed => 0x34,
+        .DarkPurple => 0x35,
+        .Gold => 0x36,
+        .Gray => 0x37,
+        .DarkGray => 0x38,
+        .Blue => 0x39,
+        .Green => 0x61,
+        .Aqua => 0x62,
+        .Red => 0x63,
+        .LightPurple => 0x64,
+        .Yellow => 0x65,
+        .White => 0x66,
+        .Obfuscated => 0x6B,
+        .Bold => 0x6C,
+        .Strikethrough => 0x6D,
+        .Underline => 0x6E,
+        .Italic => 0x6F,
+        .Reset => 0x72,
+    }
+}
+
+// Java builds "§" + code once per constant; the port concatenates on demand.
+pub fn ChatFormatting.to_string(f: ChatFormatting) -> str {
+    let out: str = ""
+    out.push(std.text.from_scalar(ChatFormatting.PREFIX_CODE))
+    out.push(std.text.from_scalar(ChatFormatting.code(f)))
+    out
+}
+
+// Java compiles "(?i)§[0-9A-FK-OR]" and replaceAll("") over UTF-16 chars.
+// Only § is non-ASCII and the class is ASCII, so the byte scan is exact:
+// a § followed by a class character removes both, a lone § stays.
+pub fn ChatFormatting.strip_formatting(input: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < input.len() {
+        let b0 = input.byte(i)
+        if b0 == 0xC2 && i + 1 < input.len() && input.byte(i + 1) == 0xA7 {
+            if i + 2 < input.len() {
+                let c = input.byte(i + 2).to_u32()
+                let lower = if c >= 0x41 && c <= 0x5A { c + 32 } else { c }
+                if (c >= 0x30 && c <= 0x39) || (lower >= 0x61 && lower <= 0x66) || (lower >= 0x6B && lower <= 0x6F) || lower == 0x72 {
+                    i = i + 3
+                    continue
+                }
+            }
+            // The regex requires a code char after the section sign: a
+            // trailing or non-matching section sign stays in the output.
+            out.push(input[i..i + 2].clone())
+            i = i + 2
+            continue
+        }
+        let clen = if b0 < 0x80 { 1 } else if b0 < 0xE0 { 2 } else if b0 < 0xF0 { 3 } else { 4 }
+        out.push(input[i..i + clen].clone())
+        i = i + clen
+    }
+    out
+}
+
+// Java lowercases the requested code (Character.toLowerCase, locale-free for
+// ASCII) and compares it against every constant's lowercase code.
+pub fn ChatFormatting.get_by_code(code: u32) -> Option<ChatFormatting> {
+    let sanitized = if code >= 0x41 && code <= 0x5A { code + 32 } else { code }
+    match sanitized {
+        0x30 => .Some(.Black),
+        0x31 => .Some(.DarkBlue),
+        0x32 => .Some(.DarkGreen),
+        0x33 => .Some(.DarkAqua),
+        0x34 => .Some(.DarkRed),
+        0x35 => .Some(.DarkPurple),
+        0x36 => .Some(.Gold),
+        0x37 => .Some(.Gray),
+        0x38 => .Some(.DarkGray),
+        0x39 => .Some(.Blue),
+        0x61 => .Some(.Green),
+        0x62 => .Some(.Aqua),
+        0x63 => .Some(.Red),
+        0x64 => .Some(.LightPurple),
+        0x65 => .Some(.Yellow),
+        0x66 => .Some(.White),
+        0x6B => .Some(.Obfuscated),
+        0x6C => .Some(.Bold),
+        0x6D => .Some(.Strikethrough),
+        0x6E => .Some(.Underline),
+        0x6F => .Some(.Italic),
+        0x72 => .Some(.Reset),
+        _ => .None,
+    }
+}

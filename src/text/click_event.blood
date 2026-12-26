@@ -1,0 +1,137 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.ClickEvent: what a click on styled text
+// does. Java is an interface with one record per payload plus the Action
+// enum carrying the serialized name and the allowFromServer flag; the port
+// keeps the action enum whole (all eight names and flags) and one ClickEvent
+// variant per portable payload. Deferred with their dependencies:
+// ShowDialog (server.dialog.Dialog + Holder) and Custom (its Optional<Tag>
+// payload needs the unported NbtOps JSON<->NBT conversion); decoding those
+// two actions fails with ComponentSerializationError.NotPorted.
+//
+// OpenUrl keeps the URI as a string: Java stores java.net.URI after
+// Util.parseAndValidateUntrustedUri. The port checks the scheme half exactly
+// (is_allowed_untrusted_uri); java.net.URI's full RFC syntax validation is
+// deferred, so a malformed URI behind an allowed scheme passes here.
+
+@derive(Eq)
+pub enum ClickAction {
+    OpenUrl,
+    OpenFile,
+    RunCommand,
+    SuggestCommand,
+    ShowDialog,
+    ChangePage,
+    CopyToClipboard,
+    Custom,
+}
+
+// Java's serialized names (StringRepresentable.getSerializedName).
+pub fn ClickAction.name(a: ClickAction) -> str {
+    match a {
+        .OpenUrl => "open_url",
+        .OpenFile => "open_file",
+        .RunCommand => "run_command",
+        .SuggestCommand => "suggest_command",
+        .ShowDialog => "show_dialog",
+        .ChangePage => "change_page",
+        .CopyToClipboard => "copy_to_clipboard",
+        .Custom => "custom",
+    }
+}
+
+// Java's Action enum does not override toString, so the "not allowed"
+// message prints the enum constant name (OPEN_FILE).
+pub fn ClickAction.enum_name(a: ClickAction) -> str {
+    match a {
+        .OpenUrl => "OPEN_URL",
+        .OpenFile => "OPEN_FILE",
+        .RunCommand => "RUN_COMMAND",
+        .SuggestCommand => "SUGGEST_COMMAND",
+        .ShowDialog => "SHOW_DIALOG",
+        .ChangePage => "CHANGE_PAGE",
+        .CopyToClipboard => "COPY_TO_CLIPBOARD",
+        .Custom => "CUSTOM",
+    }
+}
+
+// Java's allowFromServer flag: only OPEN_FILE refuses server-supplied data.
+pub fn ClickAction.is_allowed_from_server(a: ClickAction) -> bool {
+    a != .OpenFile
+}
+
+pub fn ClickAction.from_name(s: str) -> Option<ClickAction> {
+    match s {
+        "open_url" => .Some(.OpenUrl),
+        "open_file" => .Some(.OpenFile),
+        "run_command" => .Some(.RunCommand),
+        "suggest_command" => .Some(.SuggestCommand),
+        "show_dialog" => .Some(.ShowDialog),
+        "change_page" => .Some(.ChangePage),
+        "copy_to_clipboard" => .Some(.CopyToClipboard),
+        "custom" => .Some(.Custom),
+        _ => .None,
+    }
+}
+
+@derive(Eq)
+pub enum ClickEvent {
+    OpenUrl { uri: str },
+    OpenFile { path: str },
+    RunCommand { command: str },
+    SuggestCommand { command: str },
+    ChangePage { page: i32 },
+    CopyToClipboard { value: str },
+}
+
+pub fn ClickEvent.action(e: ClickEvent) -> ClickAction {
+    match e {
+        .OpenUrl { .. } => .OpenUrl,
+        .OpenFile { .. } => .OpenFile,
+        .RunCommand { .. } => .RunCommand,
+        .SuggestCommand { .. } => .SuggestCommand,
+        .ChangePage { .. } => .ChangePage,
+        .CopyToClipboard { .. } => .CopyToClipboard,
+    }
+}
+
+// Java's record toString: OpenUrl[uri=https://example.com], ChangePage[page=1]
+pub fn ClickEvent.to_string(e: ClickEvent) -> str {
+    match e {
+        .OpenUrl { uri } => "OpenUrl[uri=${uri}]",
+        .OpenFile { path } => "OpenFile[path=${path}]",
+        .RunCommand { command } => "RunCommand[command=${command}]",
+        .SuggestCommand { command } => "SuggestCommand[command=${command}]",
+        .ChangePage { page } => "ChangePage[page=${std.text.show(page)}]",
+        .CopyToClipboard { value } => "CopyToClipboard[value=${value}]",
+    }
+}
+
+// Java: Util.parseAndValidateUntrustedUri -- java.net.URI must parse and the
+// lowercased scheme must be http or https (Util.ALLOWED_UNTRUSTED_LINK_
+// PROTOCOLS). A URI scheme is ALPHA *(ALPHA / DIGIT / "+" / "-" / ".")
+// followed by ":"; the port checks that shape exactly and leaves the rest of
+// java.net.URI's syntax validation deferred.
+pub fn ClickEvent.is_allowed_untrusted_uri(uri: str) -> bool {
+    let i: u64 = 0
+    while i < uri.len() && uri.byte(i) != 0x3A { i = i + 1 }
+    if i >= uri.len() || i == 0 {
+        return false
+    }
+    let first = uri.byte(0)
+    if !((first >= 0x61 && first <= 0x7A) || (first >= 0x41 && first <= 0x5A)) {
+        return false
+    }
+    let lower: str = ""
+    let j: u64 = 0
+    while j < i {
+        let c = uri.byte(j)
+        let ok = (c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A) || (c >= 0x30 && c <= 0x39) || c == 0x2B || c == 0x2D || c == 0x2E
+        if !ok {
+            return false
+        }
+        lower.push(std.text.from_scalar(if c >= 0x41 && c <= 0x5A { (c + 32).to_u32() } else { c.to_u32() }))
+        j = j + 1
+    }
+    lower == "http" || lower == "https"
+}

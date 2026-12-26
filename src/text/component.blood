@@ -1,0 +1,393 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.Component and MutableComponent.
+// Java keeps Component as a marker interface with MutableComponent (contents
+// + siblings + style) as the one implementation used everywhere; the port
+// collapses both into one value struct.
+//
+// Deviations:
+// - Java's fluent with*/append methods mutate `this` and return it; under
+//   value semantics the mutating forms are free functions (append, append_text,
+//   set_style with `mut` params) and the pure forms return new values
+//   (with_style, with_format, ...). Both call shapes exist so the port reads
+//   like Java at the call site; the mutating forms simply do not return.
+// - Java's Style.EMPTY / PlainTextContents.EMPTY singleton collapses are
+//   unobservable under value semantics (an all-None Style *is* empty, empty
+//   text *is* the empty contents), so create/checkEmptyAfterChange do not
+//   exist.
+// - Java's visitor tree (visit/visitAt/visitUnbounded, FormattedText leaves)
+//   is replaced by concrete collectors: styled_parts (Style-chunk pairs, the
+//   styled-visit shape siblings receive the self style as parent) and
+//   plain_parts (getString's unstyled walk). get_string applies Java's
+//   getString(limit) cap. STRING_SIZE_LIMIT counts UTF-8 bytes where Java
+//   counts UTF-16 units; the port counts the same units per code point, and
+//   a chunk cut mid-surrogate-pair drops the split character (Java would keep
+//   a lone surrogate, which Blood's valid-UTF-8 strings cannot hold).
+// - Translatable rendering consults minecraft.locale.Language exactly like
+//   Java's TranslatableContents.decompose(): translation of the key, falling
+//   back to the fallback (or the key). Deviation: Java reads a mutable global
+//   instance (Language.getInstance()); Blood has no mutable globals, so the
+//   Language is an explicit parameter of the collectors and getters.
+// - getString's iteration guard is Java's BoundedIterator cap
+//   (DEFAULT_MAX_ITERATION = 65536 accepts); both collectors stop at that
+//   many chunks, exactly like the bounded wrapper terminating the visit.
+
+pub const Component.STRING_SIZE_LIMIT: u64 = 1048576
+pub const Component.DEFAULT_MAX_ITERATION: u64 = 65536
+
+@derive(Eq)
+pub struct Component {
+    pub contents: Contents,
+    pub siblings: Vec<Component>,
+    pub style: Style,
+}
+
+// -- factories ----------------------------------------------------------------
+
+// Java's Component.literal(String).
+pub fn Component.literal(text: str) -> Component {
+    Component { contents: .Plain { text: text.clone() }, siblings: Vec.new(), style: Style.empty() }
+}
+
+// Java's Component.empty().
+pub fn Component.empty() -> Component {
+    Component.literal("")
+}
+
+// Java's Component.translatable(String) and translatable(String, Object...):
+// one fn with the args list (empty vec = no args).
+// Java's Component.translatable(String): no fallback, no args.
+pub fn Component.translatable(key: str) -> Component {
+    Component.translatable_with_args(key, Vec.new())
+}
+
+pub fn Component.translatable_with_args(key: str, args: Vec<TranslatableArg>) -> Component {
+    Component { contents: .Translatable { key: key.clone(), fallback: .None, args: args.clone() }, siblings: Vec.new(), style: Style.empty() }
+}
+
+// Java's translatableWithFallback(String, String) /
+// (String, String, Object...): one fn with the args list.
+pub fn Component.translatable_with_fallback(key: str, fallback: str, args: Vec<TranslatableArg>) -> Component {
+    Component { contents: .Translatable { key: key.clone(), fallback: .Some(fallback.clone()), args: args.clone() }, siblings: Vec.new(), style: Style.empty() }
+}
+
+// Java's Component.keybind(String).
+pub fn Component.keybind(name: str) -> Component {
+    Component { contents: .Keybind { name: name.clone() }, siblings: Vec.new(), style: Style.empty() }
+}
+
+// Java's Component.nullToEmpty(@Nullable String).
+pub fn Component.null_to_empty(text: Option<str>) -> Component {
+    match text {
+        .Some(t) => Component.literal(t),
+        .None => Component.empty(),
+    }
+}
+
+// Java's MutableComponent.copy() -- named to_copy because `copy` is a
+// reserved method name:
+// Java's MutableComponent.copy(): contents plus a new ArrayList of the
+// siblings. plainCopy(): contents only, no siblings, empty style.
+pub fn Component.to_copy(c: Component) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: c.style.clone() }
+}
+
+pub fn Component.plain_copy(c: Component) -> Component {
+    Component { contents: c.contents.clone(), siblings: Vec.new(), style: Style.empty() }
+}
+
+// -- mutators (Java's MutableComponent, which returns this) -------------------
+
+// Java's MutableComponent.append(Component): siblings.add(child).
+pub fn Component.append(mut c: Component, child: Component) {
+    c.siblings.push(child.clone())
+}
+
+// Java's MutableComponent.append(String): empty text is a no-op.
+pub fn Component.append_text(mut c: Component, text: str) {
+    if !text.is_empty() {
+        c.siblings.push(Component.literal(text))
+    }
+}
+
+// Java's MutableComponent.setStyle(Style).
+pub fn Component.set_style(mut c: Component, style: Style) {
+    c.style = style.clone()
+}
+
+// -- pure style operations (return new values) --------------------------------
+
+// Java's MutableComponent.withStyle(Style patch): patch.applyTo(current).
+pub fn Component.with_style(c: Component, patch: Style) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: patch.apply_to(c.style) }
+}
+
+// Java's MutableComponent.withStyle(UnaryOperator<Style>).
+pub fn Component.with_style_fn(c: Component, updater: fn(Style) -> Style) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: updater(c.style) }
+}
+
+// Java's MutableComponent.withStyle(ChatFormatting...) / withStyle(ChatFormatting).
+pub fn Component.with_formats(c: Component, formats: Vec<minecraft.ChatFormatting>) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: c.style.apply_formats(formats) }
+}
+
+pub fn Component.with_format(c: Component, f: minecraft.ChatFormatting) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: c.style.apply_format(f) }
+}
+
+// Java's MutableComponent.withColor(int) / withColor(TextColor). The port
+// takes Option<TextColor> like Style.withColor(@Nullable): None clears.
+pub fn Component.with_color(c: Component, color: Option<TextColor>) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: c.style.with_color(color) }
+}
+
+pub fn Component.with_rgb(c: Component, rgb: i32) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: c.style.with_rgb(rgb) }
+}
+
+pub fn Component.with_legacy_color(c: Component, f: minecraft.ChatFormatting) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: c.style.with_legacy_color(f) }
+}
+
+// Java's MutableComponent.withoutShadow().
+pub fn Component.without_shadow(c: Component) -> Component {
+    Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: c.style.without_shadow() }
+}
+
+// -- walks ---------------------------------------------------------------------
+
+// Java's MutableComponent.visitUnbounded(ContentConsumer<String>): contents
+// first, then siblings, collecting chunks into the caller's accumulator. The
+// BoundedIterator cap stops the visit at DEFAULT_MAX_ITERATION accepts, so
+// the accumulator length is checked before every push and sibling.
+fn visit_plain(c: Component, mut parts: Vec<str>, lang: minecraft.locale.Language) {
+    if parts.len() >= Component.DEFAULT_MAX_ITERATION {
+        return
+    }
+    match c.contents {
+        .Plain { text } => parts.push(text.clone()),
+        .Translatable { key, fallback, args } => {
+            // Java's TranslatableContents.decompose(): the template is the
+            // Language's translation of the key, falling back to the fallback
+            // (or the key itself when there is none).
+            let template = lang.get_or_default(key, fallback)
+            let display = Contents.to_string(c.contents.clone())
+            match decompose_template(display, template, args) {
+                .Ok(ps) => {
+                    for part in ps {
+                        if parts.len() >= Component.DEFAULT_MAX_ITERATION {
+                            return
+                        }
+                        match part {
+                            .Text(t) => parts.push(t.clone()),
+                            .Component(cc) => visit_plain(cc, mut parts, lang),
+                        }
+                    }
+                }
+                .Err(_) => {
+                    // Java's decompose() catch: the raw template renders.
+                    if parts.len() < Component.DEFAULT_MAX_ITERATION {
+                        parts.push(template)
+                    }
+                }
+            }
+        }
+        .Keybind { name } => visit_plain(Component.literal(name), mut parts, lang),
+    }
+    for sib in c.siblings {
+        if parts.len() >= Component.DEFAULT_MAX_ITERATION {
+            return
+        }
+        visit_plain(sib, mut parts, lang)
+    }
+}
+
+// Java's FormattedText.visitAt(style): the styled walk. Each component's
+// effective style is its own style applied over the parent style, and the
+// self style becomes the siblings' parent -- exactly the styled visit shape.
+fn visit_styled(c: Component, parent_style: Style, mut out: Vec<(Style, str)>, lang: minecraft.locale.Language) {
+    if out.len() >= Component.DEFAULT_MAX_ITERATION {
+        return
+    }
+    let self_style = c.style.apply_to(parent_style)
+    match c.contents {
+        .Plain { text } => out.push((self_style.clone(), text.clone())),
+        .Translatable { key, fallback, args } => {
+            // Java's TranslatableContents.decompose(): the template is the
+            // Language's translation of the key, falling back to the fallback
+            // (or the key itself when there is none).
+            let template = lang.get_or_default(key, fallback)
+            let display = Contents.to_string(c.contents.clone())
+            match decompose_template(display, template, args) {
+                .Ok(ps) => {
+                    for part in ps {
+                        if out.len() >= Component.DEFAULT_MAX_ITERATION {
+                            return
+                        }
+                        match part {
+                            .Text(t) => out.push((self_style.clone(), t.clone())),
+                            .Component(cc) => visit_styled(cc, self_style, mut out, lang),
+                        }
+                    }
+                }
+                .Err(_) => {
+                    if out.len() < Component.DEFAULT_MAX_ITERATION {
+                        out.push((self_style.clone(), template))
+                    }
+                }
+            }
+        }
+        .Keybind { name } => visit_styled(Component.literal(name), self_style, mut out, lang),
+    }
+    for sib in c.siblings {
+        if out.len() >= Component.DEFAULT_MAX_ITERATION {
+            return
+        }
+        visit_styled(sib, self_style, mut out, lang)
+    }
+}
+
+// Java's FormattedText.acceptableChildren/visit entry points: the concrete
+// collectors the port exposes instead of the visitor tree.
+pub fn Component.styled_parts(c: Component, parent_style: Style, lang: minecraft.locale.Language) -> Vec<(Style, str)> {
+    let out: Vec<(Style, str)> = Vec.new()
+    visit_styled(c, parent_style, mut out, lang)
+    out
+}
+
+pub fn Component.plain_parts(c: Component, lang: minecraft.locale.Language) -> Vec<str> {
+    let parts: Vec<str> = Vec.new()
+    visit_plain(c, mut parts, lang)
+    parts
+}
+
+// -- text extraction ------------------------------------------------------------
+
+// Java's Component.tryCollapseToString: plain contents, no siblings, and an
+// empty style -- otherwise null. The serialization xmap uses it to write a
+// component as a bare JSON string when it is exactly that shape, and
+// TranslatableContents uses it to collapse component args.
+pub fn Component.try_collapse_to_string(c: Component) -> Option<str> {
+    if c.siblings.is_empty() && c.style.is_empty() {
+        match c.contents {
+            .Plain { text } => .Some(text.clone()),
+            _ => .None,
+        }
+    } else {
+        .None
+    }
+}
+
+// Java's FormattedText.getString(int limit): accumulate unstyled chunks up to
+// `limit`, cutting a chunk that crosses the line. Java counts UTF-16 units;
+// the port counts UTF-8 bytes and cuts at a char boundary (same guard,
+// slightly stricter for non-ASCII).
+// UTF-8 lead byte -> sequence width. A 4-byte sequence is exactly the astral
+// plane, worth 2 UTF-16 units; every other character is worth 1.
+fn utf16_units_of_lead(b: u8) -> u64 {
+    if b >= 0xF0 { 2 } else { 1 }
+}
+
+fn utf8_lead_width(b: u8) -> u64 {
+    if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+}
+
+// UTF-16 code-unit length, saturating at cap + 1 (cap is at most
+// STRING_SIZE_LIMIT, so cap + 1 cannot overflow).
+fn utf16_len_capped(s: str, cap: u64) -> u64 {
+    let total: u64 = 0
+    let pos: u64 = 0
+    while pos < s.len() {
+        total = total + utf16_units_of_lead(s.byte(pos))
+        if total > cap {
+            return cap + 1
+        }
+        pos = pos + utf8_lead_width(s.byte(pos))
+    }
+    total
+}
+
+// Cut `s` at the last whole character whose UTF-16 units fit in `remaining`.
+// Java's substring(0, remaining) would keep a lone surrogate when the cut
+// splits a pair; Blood strings are valid UTF-8 and cannot hold one, so the
+// split character is dropped instead.
+fn truncate_utf16(s: str, remaining: u64) -> str {
+    let out: str = ""
+    let used: u64 = 0
+    let pos: u64 = 0
+    while pos < s.len() {
+        let units = utf16_units_of_lead(s.byte(pos))
+        if used + units > remaining {
+            break
+        }
+        let w = utf8_lead_width(s.byte(pos))
+        out.push(s[pos..pos + w].clone())
+        used = used + units
+        pos = pos + w
+    }
+    out
+}
+
+// Java's FormattedText.getString(int limit): accumulate unstyled chunks
+// until the cap is spent. Java counts UTF-16 code units (StringBuilder
+// length); the port counts the same units per code point.
+pub fn Component.get_string(c: Component, limit: u64, lang: minecraft.locale.Language) -> str {
+    let chunks = Component.plain_parts(c, lang)
+    let out: str = ""
+    let used: u64 = 0
+    for chunk in chunks {
+        if used >= limit {
+            break
+        }
+        let remaining = limit - used
+        let clen = utf16_len_capped(chunk, remaining)
+        if clen <= remaining {
+            out.push(chunk)
+            used = used + clen
+        } else {
+            out.push(truncate_utf16(chunk, remaining))
+            break
+        }
+    }
+    out
+}
+
+// Java's FormattedText.getString() default: STRING_SIZE_LIMIT.
+pub fn Component.get_string_default(c: Component, lang: minecraft.locale.Language) -> str {
+    Component.get_string(c, Component.STRING_SIZE_LIMIT, lang)
+}
+
+// Java's MutableComponent.toString(): contents, then
+// "[style=..., siblings=[...]]" when either is present. Java renders the
+// sibling List via List.toString ("[a, b]"), so nested components keep their
+// own bracket shapes.
+pub fn Component.to_string(c: Component) -> str {
+    let result = Contents.to_string(c.contents)
+    let has_style = !c.style.is_empty()
+    let has_siblings = !c.siblings.is_empty()
+    if has_style || has_siblings {
+        let out = result
+        out.push("[")
+        if has_style {
+            out.push("style=")
+            out.push(Style.to_string(c.style))
+        }
+        if has_style && has_siblings {
+            out.push(", ")
+        }
+        if has_siblings {
+            out.push("siblings=[")
+            let rendered: Vec<str> = Vec.new()
+            for sib in c.siblings {
+                rendered.push(Component.to_string(sib))
+            }
+            out.push(std.text.join(rendered, ", "))
+            out.push("]")
+        }
+        out.push("]")
+        out
+    } else {
+        result
+    }
+}

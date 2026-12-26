@@ -1,0 +1,62 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.HoverEvent: the tooltip a styled run
+// shows. Java is an interface with the Action enum plus ShowText/ShowItem/
+// ShowEntity records. The port keeps the action enum whole (all three names;
+// all three allow server data, so Java's filterForSerialization never trips)
+// and one HoverEvent variant. ShowItem (ItemStackTemplate) and ShowEntity
+// (EntityType + BuiltInRegistries + UUIDUtil) are deferred with the item and
+// entity systems; decoding those actions fails with
+// ComponentSerializationError.NotPorted.
+
+pub enum HoverAction {
+    ShowText,
+    ShowItem,
+    ShowEntity,
+}
+
+// Java's serialized names (StringRepresentable).
+pub fn HoverAction.name(a: HoverAction) -> str {
+    match a {
+        .ShowText => "show_text",
+        .ShowItem => "show_item",
+        .ShowEntity => "show_entity",
+    }
+}
+
+// Java's Action.toString override: "<action show_text>". The
+// "Action not allowed: ..." message that would use it is unreachable (every
+// action allows server data), kept for fidelity.
+pub fn HoverAction.to_string(a: HoverAction) -> str {
+    "<action ${HoverAction.name(a)}>"
+}
+
+pub fn HoverAction.is_allowed_from_server(a: HoverAction) -> bool {
+    true
+}
+
+pub fn HoverAction.from_name(s: str) -> Option<HoverAction> {
+    match s {
+        "show_text" => .Some(.ShowText),
+        "show_item" => .Some(.ShowItem),
+        "show_entity" => .Some(.ShowEntity),
+        _ => .None,
+    }
+}
+
+@derive(Eq)
+pub enum HoverEvent {
+    ShowText { value: Component },
+}
+
+pub fn HoverEvent.action(e: HoverEvent) -> HoverAction {
+    .ShowText
+}
+
+// Java's record toString: ShowText[value=<component>], with the component's
+// MutableComponent.toString inside.
+pub fn HoverEvent.to_string(e: HoverEvent) -> str {
+    match e {
+        .ShowText { value } => "ShowText[value=${Component.to_string(value)}]",
+    }
+}
