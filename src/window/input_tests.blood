@@ -139,3 +139,30 @@ test "preedit factory mirrors fromSdlTextEditing" {
         assert false
     }
 }
+
+test "preedit to_formatted_text mirrors upstream" {
+    // Single block: the literal carries the focused style.
+    if PreeditEvent.from_sdl_text_editing("abc", -1, 0) is .Some(ev) {
+        let focused = minecraft.text.Style.empty().with_underlined(.Some(true))
+        let t = ev.to_formatted_text(focused)
+        assert t.contents == .Plain { text: "abc" }
+        assert t.siblings.len() == 0
+        assert t.style == focused
+    } else {
+        assert false
+    }
+    // Multi block: the blocks concatenate in order; upstream's discarded
+    // withStyle means the focused block carries no style (quirk mirrored).
+    if PreeditEvent.from_sdl_text_editing("abcdef", 2, 2) is .Some(ev) {
+        let focused = minecraft.text.Style.empty().with_underlined(.Some(true))
+        let t = ev.to_formatted_text(focused)
+        assert t.contents == .Plain { text: "" }
+        assert t.siblings.len() == 3
+        assert t.siblings[0].contents == .Plain { text: "ab" }
+        assert t.siblings[1].contents == .Plain { text: "cd" }
+        assert t.siblings[2].contents == .Plain { text: "ef" }
+        assert t.siblings[1].style == minecraft.text.Style.empty()
+    } else {
+        assert false
+    }
+}

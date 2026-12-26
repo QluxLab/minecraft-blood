@@ -1,0 +1,14 @@
+namespace minecraft.util
+
+// Generated from work/goldens/GenRandomSeeds.java (a Java mirror of
+// RandomSupport.seedFromHashOf). Regenerate, never hand-edit; the
+// pipeline is documented in src/util/AGENTS.md.
+
+test "random support: seed_from_hash_of matches java" {
+    assert RandomSupport.seed_from_hash_of("") == Seed128bit { seed_lo: 0xd41d8cd98f00b204, seed_hi: 0xe9800998ecf8427e }
+    assert RandomSupport.seed_from_hash_of("a") == Seed128bit { seed_lo: 0x0cc175b9c0f1b6a8, seed_hi: 0x31c399e269772661 }
+    assert RandomSupport.seed_from_hash_of("minecraft") == Seed128bit { seed_lo: 0x98eb470b2b60482e, seed_hi: 0x259d28648895d9e1 }
+    assert RandomSupport.seed_from_hash_of("Dinnerbone") == Seed128bit { seed_lo: 0x3ec4c50063e11673, seed_hi: 0xf041ee29be7b6886 }
+    assert RandomSupport.seed_from_hash_of("seed-\u{fc}nicode\u{2713}") == Seed128bit { seed_lo: 0x238fad7991fe756a, seed_hi: 0x667c3f9fcae646da }
+    assert RandomSupport.seed_from_hash_of("0123456789abcdef") == Seed128bit { seed_lo: 0x4032af8d61035123, seed_hi: 0x906e58e067140cc5 }
+}

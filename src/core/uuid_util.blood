@@ -1,0 +1,52 @@
+namespace minecraft.core
+
+// Port of net/minecraft/core/UUIDUtil.java -- the offline-UUID factory.
+// Java returns java.util.UUID; the port has no UUID type, so
+// create_offline_player_uuid returns the canonical string form (Java's
+// UUID.toString: lowercase hex in 8-4-4-4-12 groups), which is what
+// profiles and UserIdentity.uuid carry.
+//
+// create_offline_player_uuid mirrors UUID.nameUUIDFromBytes exactly: MD5 of
+// the UTF-8 bytes of "OfflinePlayer:" + playerName, then the RFC 4122 4.3
+// bits -- version nibble 3 in the msb, IETF variant (top bits 10) in the
+// lsb. Goldens come from a JDK 25 run (work/goldens/GenOfflineUuid.java),
+// which verifies the nameUUIDFromBytes equivalence for every golden name.
+//
+// Deferred with their dependencies: the UUID codecs (CODEC, STRING_CODEC,
+// AUTHLIB_CODEC, LENIENT_CODEC -- Codec framework), STREAM_CODEC and the
+// wire/Dynamic readers (network layer), uuid_from_int_array /
+// uuid_to_int_array / uuid_to_byte_array (no consumer yet),
+// createOfflineProfile (GameProfile / authlib), and the UndashedUuid
+// conversions (authlib).
+
+pub fn UUIDUtil.create_offline_player_uuid(player_name: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(14 + player_name.len)
+    b.push_str("OfflinePlayer:")
+    b.push_str(player_name)
+    let d = std.crypto.md5(b.view_of())
+    let msb: u64 = 0
+    let i: u64 = 0
+    while i < 8 {
+        msb = (msb << 8) | d[i].to_u64()
+        i += 1
+    }
+    let lsb: u64 = 0
+    while i < 16 {
+        lsb = (lsb << 8) | d[i].to_u64()
+        i += 1
+    }
+    // UUID.nameUUIDFromBytes sets version 3 and the IETF variant.
+    msb = (msb & 0xFFFFFFFFFFFF0FFF) | 0x3000
+    lsb = (lsb & 0x3FFFFFFFFFFFFFFF) | 0x8000000000000000
+    let out = std.bytes.Bytes.with_capacity(36)
+    out.push_hex(msb >> 32, 8, std.enc.Case.Lower)
+    out.push_str("-")
+    out.push_hex((msb >> 16) & 0xFFFF, 4, std.enc.Case.Lower)
+    out.push_str("-")
+    out.push_hex(msb & 0xFFFF, 4, std.enc.Case.Lower)
+    out.push_str("-")
+    out.push_hex(lsb >> 48, 4, std.enc.Case.Lower)
+    out.push_str("-")
+    out.push_hex(lsb & 0xFFFFFFFFFFFF, 12, std.enc.Case.Lower)
+    out.into_str_lossy()
+}

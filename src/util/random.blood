@@ -8,8 +8,9 @@ namespace minecraft.util
 // All three draw from the same java.util.Random 48-bit LCG, so the sequences
 // are identical; the port keeps one non-atomic implementation.
 //
-// Not ported yet: RandomSupport.generateUniqueSeed (needs process-wide counter
-// + clock) and seedFromHashOf (needs MD5); see AGENTS.md.
+// Not ported yet: RandomSupport.generateUniqueSeed (needs a process-wide
+// counter); see AGENTS.md. seedFromHashOf is ported on std.crypto.md5, with
+// goldens in random_goldens.blood.
 
 const LCG_MULTIPLIER: u64 = 25214903917
 const LCG_INCREMENT: u64 = 11
@@ -208,6 +209,29 @@ pub fn RandomSupport.upgrade_seed_to_128bit_unmixed(legacy_seed: i64) -> Seed128
 
 pub fn RandomSupport.upgrade_seed_to_128bit(legacy_seed: i64) -> Seed128bit {
     RandomSupport.upgrade_seed_to_128bit_unmixed(legacy_seed).mixed()
+}
+
+// Java's RandomSupport.seedFromHashOf: the unmixed Seed128bit of the MD5
+// digest of the input's UTF-8 bytes (Guava's Hashing.md5().hashString), read
+// as two big-endian longs -- bytes 0-7 are seedLo, bytes 8-15 are seedHi.
+// std.crypto.md5 stands in for Guava's HashFunction; goldens are generated
+// from a Java mirror (work/goldens/GenRandomSeeds.java).
+pub fn RandomSupport.seed_from_hash_of(input: str) -> Seed128bit {
+    let b = std.bytes.Bytes.with_capacity(input.len)
+    b.push_str(input)
+    let d = std.crypto.md5(b.view_of())
+    let lo: u64 = 0
+    let i: u64 = 0
+    while i < 8 {
+        lo = (lo << 8) | d[i].to_u64()
+        i += 1
+    }
+    let hi: u64 = 0
+    while i < 16 {
+        hi = (hi << 8) | d[i].to_u64()
+        i += 1
+    }
+    Seed128bit { seed_lo: lo, seed_hi: hi }
 }
 
 // -- weighted random ------------------------------------------------------------------

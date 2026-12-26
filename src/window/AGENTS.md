@@ -24,8 +24,8 @@ bootstrap drains.
   history.
 - KeyboardHandler/MouseHandler consumption (key state, grab, double clicks,
   hotbar scrolling, debug keys) is not ported; it lands with the GUI and
-  player modules. `PreeditEvent` formatted-text rendering waits on the
-  Component/text system.
+  player modules. `PreeditEvent.to_formatted_text` is ported against the
+  Component/text system; the widget that renders it lands with the GUI.
 - The bootstrap loop routes each polled event with `Window.route_event_with`
   (not `poll_inputs_with`), so the backend sees every host event while the
   scene keeps bindings/clicks/fields. The route pre-step `poll_inputs_with`

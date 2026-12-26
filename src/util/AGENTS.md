@@ -25,6 +25,14 @@ are the primitives every other module builds on; tests run standalone.
   { echo "namespace minecraft.util"; echo; cat work/goldens/util_goldens.blood; } \
     > src/util/util_goldens.blood
   ```
+  `RandomSupport.seedFromHashOf` goldens live in `random_goldens.blood`,
+  generated the same way from `work/goldens/GenRandomSeeds.java` (a mirror of
+  that one function):
+  ```sh
+  javac work/goldens/GenRandomSeeds.java -d work/goldens && java -cp work/goldens GenRandomSeeds > work/goldens/random_goldens.blood
+  { echo "namespace minecraft.util"; echo; cat work/goldens/random_goldens.blood; } \
+    > src/util/random_goldens.blood
+  ```
   The mirror replicates Java semantics exactly (LCG state, float rounding,
   `(int)` cast saturation), so a failing golden means the port diverged from
   Java -- fix the port, not the golden. Golden values are computed in the
