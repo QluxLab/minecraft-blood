@@ -28,6 +28,9 @@ jobs:
           chmod +x "$HOME/.blood/bin/blood"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      - name: Fetch locked packages (provenance receipts)
+        run: blood pkg fetch
+
       - name: blood check (typecheck, ownership, lint)
         run: blood check
 
