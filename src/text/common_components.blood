@@ -1,0 +1,185 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.CommonComponents: the shared components
+// of the UI. Java holds them as static final fields (singletons); under Blood
+// value semantics each is a plain constructor fn -- the singleton identity is
+// unobservable. Varargs (joinForNarration, joinLines) take a Vec at the call
+// site; the two joinLines overloads collapse into one.
+
+// Java's EMPTY.
+pub fn CommonComponents.empty() -> Component {
+    Component.empty()
+}
+
+pub fn CommonComponents.option_on() -> Component {
+    Component.translatable_with_args("options.on", Vec.new())
+}
+
+pub fn CommonComponents.option_off() -> Component {
+    Component.translatable_with_args("options.off", Vec.new())
+}
+
+pub fn CommonComponents.gui_done() -> Component {
+    Component.translatable_with_args("gui.done", Vec.new())
+}
+
+pub fn CommonComponents.gui_cancel() -> Component {
+    Component.translatable_with_args("gui.cancel", Vec.new())
+}
+
+pub fn CommonComponents.gui_yes() -> Component {
+    Component.translatable_with_args("gui.yes", Vec.new())
+}
+
+pub fn CommonComponents.gui_remove() -> Component {
+    Component.translatable_with_args("gui.remove", Vec.new())
+}
+
+pub fn CommonComponents.gui_no() -> Component {
+    Component.translatable_with_args("gui.no", Vec.new())
+}
+
+pub fn CommonComponents.gui_ok() -> Component {
+    Component.translatable_with_args("gui.ok", Vec.new())
+}
+
+pub fn CommonComponents.gui_proceed() -> Component {
+    Component.translatable_with_args("gui.proceed", Vec.new())
+}
+
+pub fn CommonComponents.gui_continue() -> Component {
+    Component.translatable_with_args("gui.continue", Vec.new())
+}
+
+pub fn CommonComponents.gui_back() -> Component {
+    Component.translatable_with_args("gui.back", Vec.new())
+}
+
+pub fn CommonComponents.gui_to_title() -> Component {
+    Component.translatable_with_args("gui.toTitle", Vec.new())
+}
+
+pub fn CommonComponents.gui_acknowledge() -> Component {
+    Component.translatable_with_args("gui.acknowledge", Vec.new())
+}
+
+pub fn CommonComponents.gui_open_in_browser() -> Component {
+    Component.translatable_with_args("chat.link.open", Vec.new())
+}
+
+pub fn CommonComponents.gui_copy_to_clipboard() -> Component {
+    Component.translatable_with_args("chat.copy", Vec.new())
+}
+
+pub fn CommonComponents.gui_copy_link_to_clipboard() -> Component {
+    Component.translatable_with_args("gui.copy_link_to_clipboard", Vec.new())
+}
+
+pub fn CommonComponents.gui_disconnect() -> Component {
+    Component.translatable_with_args("menu.disconnect", Vec.new())
+}
+
+pub fn CommonComponents.gui_return_to_menu() -> Component {
+    Component.translatable_with_args("menu.returnToMenu", Vec.new())
+}
+
+pub fn CommonComponents.transfer_connect_failed() -> Component {
+    Component.translatable_with_args("connect.failed.transfer", Vec.new())
+}
+
+pub fn CommonComponents.connect_failed() -> Component {
+    Component.translatable_with_args("connect.failed", Vec.new())
+}
+
+pub fn CommonComponents.xbox_settings() -> Component {
+    Component.translatable_with_args("options.online.xboxSettings", Vec.new())
+}
+
+pub fn CommonComponents.new_line() -> Component {
+    Component.literal("\n")
+}
+
+pub fn CommonComponents.narration_separator() -> Component {
+    Component.literal(". ")
+}
+
+pub fn CommonComponents.ellipsis() -> Component {
+    Component.literal("...")
+}
+
+pub fn CommonComponents.space() -> Component {
+    Component.literal(" ")
+}
+
+pub fn CommonComponents.days(value: i64) -> Component {
+    let args: Vec<TranslatableArg> = Vec.new()
+    args.push(.Int(value))
+    Component.translatable_with_args("gui.days", args)
+}
+
+pub fn CommonComponents.hours(value: i64) -> Component {
+    let args: Vec<TranslatableArg> = Vec.new()
+    args.push(.Int(value))
+    Component.translatable_with_args("gui.hours", args)
+}
+
+pub fn CommonComponents.minutes(value: i64) -> Component {
+    let args: Vec<TranslatableArg> = Vec.new()
+    args.push(.Int(value))
+    Component.translatable_with_args("gui.minutes", args)
+}
+
+// Java's optionStatus(boolean). The (Component, boolean) overload is
+// option_status_composed.
+pub fn CommonComponents.option_status(value: bool) -> Component {
+    if value {
+        CommonComponents.option_on()
+    } else {
+        CommonComponents.option_off()
+    }
+}
+
+// Java's disconnectButtonLabel(boolean).
+pub fn CommonComponents.disconnect_button_label(is_local_server: bool) -> Component {
+    if is_local_server {
+        CommonComponents.gui_return_to_menu()
+    } else {
+        CommonComponents.gui_disconnect()
+    }
+}
+
+// Java's optionStatus(Component name, boolean value).
+pub fn CommonComponents.option_status_composed(name: Component, value: bool) -> Component {
+    let args: Vec<TranslatableArg> = Vec.new()
+    args.push(.Component(name.clone()))
+    Component.translatable_with_args(if value { "options.on.composed" } else { "options.off.composed" }, args)
+}
+
+// Java's optionNameValue(Component name, Component value).
+pub fn CommonComponents.option_name_value(name: Component, value: Component) -> Component {
+    let args: Vec<TranslatableArg> = Vec.new()
+    args.push(.Component(name.clone()))
+    args.push(.Component(value.clone()))
+    Component.translatable_with_args("options.generic_value", args)
+}
+
+// Java's joinForNarration(Component...): the components joined by
+// ". " separators.
+pub fn CommonComponents.join_for_narration(components: Vec<Component>) -> Component {
+    let result = Component.empty()
+    let n = components.len()
+    let i: u64 = 0
+    while i < n {
+        Component.append(mut result, components[i])
+        if i + 1 < n {
+            Component.append(mut result, CommonComponents.narration_separator())
+        }
+        i = i + 1
+    }
+    result
+}
+
+// Java's joinLines(Component...) / joinLines(Collection<? extends Component>).
+pub fn CommonComponents.join_lines(lines: Vec<Component>) -> Component {
+    ComponentUtils.format_list(lines, CommonComponents.new_line())
+}

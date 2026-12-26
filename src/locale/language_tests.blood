@@ -1,0 +1,83 @@
+namespace minecraft.locale
+
+// Java reference: Language.loadFromJson (sanitization), getOrDefault/has,
+// GsonHelper.convertToString (primitive-only values).
+
+test "sanitizes legacy numeric formats at load" {
+    let lang = Language.from_json_text("{\"a\": \"Page %d of %s\", \"b\": \"item %1$$d lost\", \"c\": \"score %.2f points\", \"d\": \"100% done\", \"e\": \"%$$d stays\", \"f\": \"mixed %12$$f and %s\"}")?
+    assert Language.get_or_default(lang, "a", .None) == "Page %s of %s"
+    assert Language.get_or_default(lang, "b", .None) == "item %1$$s lost"
+    assert Language.get_or_default(lang, "c", .None) == "score %s points"
+    // A trailing % with no [df] after the run stays literal, like the regex.
+    assert Language.get_or_default(lang, "d", .None) == "100% done"
+    assert Language.get_or_default(lang, "e", .None) == "%$$d stays"
+    assert Language.get_or_default(lang, "f", .None) == "mixed %12$$s and %s"
+}
+
+test "get_or_default and has" {
+    let lang = Language.from_json_text("{\"menu.back\": \"Back To Game\"}")?
+    assert Language.has(lang, "menu.back")
+    assert !Language.has(lang, "menu.other")
+    assert Language.get_or_default(lang, "menu.back", .None) == "Back To Game"
+    // Single-argument form defaults to the key; two-argument to the default.
+    assert Language.get_or_default(lang, "menu.other", .None) == "menu.other"
+    assert Language.get_or_default(lang, "menu.other", .Some("fb")) == "fb"
+    assert !Language.is_default_right_to_left(lang)
+}
+
+test "primitive values convert, non-primitives fail" {
+    let lang = Language.from_json_text("{\"n\": 5, \"b\": true, \"f\": 1.5}")?
+    assert Language.get_or_default(lang, "n", .None) == "5"
+    assert Language.get_or_default(lang, "b", .None) == "true"
+    assert Language.get_or_default(lang, "f", .None) == "1.5"
+
+    let bad_array = try { Language.from_json_text("{\"a\": [1]}")? } catch {
+        LocaleError.ExpectedString { key, found } => {
+            assert key == "a"
+            assert found == "ARRAY"
+            Language.empty()
+        }
+        _ => ?
+    }
+    assert !Language.has(bad_array, "a")
+
+    let bad_null = try { Language.from_json_text("{\"z\": null}")? } catch {
+        LocaleError.ExpectedString { found, .. } => {
+            assert found == "NULL"
+            Language.empty()
+        }
+        _ => ?
+    }
+    assert !Language.has(bad_null, "z")
+}
+
+test "document errors" {
+    let not_obj = false
+    let _ = try { Language.from_json_text("[1, 2]")? } catch {
+        LocaleError.NotAnObject => {
+            not_obj = true
+            Language.empty()
+        }
+        _ => ?,
+    }
+    assert not_obj
+    let invalid = false
+    let _ = try { Language.from_json_text("{")? } catch {
+        LocaleError.InvalidJson => {
+            invalid = true
+            Language.empty()
+        }
+        _ => ?,
+    }
+    assert invalid
+    let empty_doc = Language.from_json_text("{}")?
+    assert !Language.has(empty_doc, "anything")
+    assert Language.get_or_default(empty_doc, "anything", .None) == "anything"
+}
+
+test "utf-8 values survive sanitization" {
+    // Multi-byte characters must not be sliced mid-character by the scanner.
+    let lang = Language.from_json_text("{\"u\": \"café %d §0\", \"v\": \"你好 %1$$d\"}")?
+    assert Language.get_or_default(lang, "u", .None) == "café %s §0"
+    assert Language.get_or_default(lang, "v", .None) == "你好 %1$$s"
+}

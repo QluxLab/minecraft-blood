@@ -1,0 +1,271 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.ComponentContents and the portable
+// contents classes: PlainTextContents, TranslatableContents, KeybindContents.
+// ScoreContents/SelectorContents/NbtContents/ObjectContents are deferred with
+// the command/world systems they resolve through (EntitySelector,
+// NbtPathArgument, CommandSourceStack, ObjectInfo validators); see AGENTS.md.
+//
+// Deviations:
+// - Java's ComponentContents interface becomes one enum; each variant keeps
+//   the fields of its class. PlainTextContents.create's EMPTY singleton is
+//   unobservable under value semantics (empty text *is* the empty contents);
+//   Contents.to_string keeps Java's two shapes ("empty" vs "literal{...}").
+// - KeybindContents carries Java's lazily-set nameResolver as nothing: the
+//   port renders keybind names through the default KeybindResolver behavior
+//   (Component.literal(name)); the client KeyMapping wiring is deferred with
+//   the options systems.
+// - TranslatableContents.decompose() caches parts per Language instance and
+//   the locale module is unported, so decompose_template is a pure fn. The
+//   template seam resolves like Java's missing-translation behavior: the
+//   fallback when present, else the key itself (Language.getOrDefault); the
+//   walks in component.blood apply it.
+// - Translatable args are typed (Str/Int/Double/Bool/Component) where Java
+//   holds boxed Objects; JSON numbers become Int/Double in serialization
+//   (Gson's Integer/Long/BigDecimal boxing collapses to those two and the
+//   formatted text is identical). Java's null args (TEXT_NULL) cannot exist
+//   here, so that branch is dropped.
+// - Java's FormattedText leaves become FormatPart; FormattedText.of /
+//   composite / visit helpers are not ported (no consumers yet -- the
+//   concrete walks live in component.blood).
+
+// Java's Object[] args element: Number/Boolean/String pass the primitive
+// filter, everything else must arrive as a Component.
+@derive(Eq)
+pub enum TranslatableArg {
+    Str(str),
+    Int(i64),
+    Double(f64),
+    Bool(bool),
+    Component(Component),
+}
+
+// Java's getArgument stringification for non-component args (arg.toString()).
+// .None marks the Component variant, which the walks render as a component.
+pub fn TranslatableArg.to_text(a: TranslatableArg) -> Option<str> {
+    match a {
+        .Str(s) => .Some(s.clone()),
+        .Int(v) => .Some(std.text.show(v)),
+        .Double(v) => .Some(minecraft.nbt.java_f64_text(v)),
+        .Bool(b) => .Some(if b { "true" } else { "false" }),
+        .Component(_) => .None,
+    }
+}
+
+// Java's Arrays.toString(args) element rendering: every arg's toString.
+pub fn TranslatableArg.display(a: TranslatableArg) -> str {
+    match a {
+        .Component(c) => Component.to_string(c),
+        _ => match TranslatableArg.to_text(a) {
+            .Some(t) => t,
+            .None => "",
+        }
+    }
+}
+
+// Java's FormattedText leaves produced by the template engine.
+pub enum FormatPart {
+    Text(str),
+    Component(Component),
+}
+
+// Java's TranslatableFormatException, as typed variants (the nbt module
+// precedent). display is the TranslatableContents toString Java embeds in
+// every message.
+@derive(Eq)
+pub enum TranslatableFormatError {
+    Parsing { display: str, message: str },
+    Wrapping { display: str },
+    Index { display: str, index: i32 },
+}
+
+pub fn TranslatableFormatError.to_string(e: TranslatableFormatError) -> str {
+    match e {
+        .Parsing { display, message } => "Error parsing: ${display}: ${message}",
+        .Wrapping { display } => "Error while parsing: ${display}",
+        .Index { display, index } => "Invalid index ${std.text.show(index)} requested for ${display}",
+    }
+}
+
+// Java's ComponentContents implementations (portable subset).
+@derive(Eq)
+pub enum Contents {
+    Plain { text: str },
+    Translatable { key: str, fallback: Option<str>, args: Vec<TranslatableArg> },
+    Keybind { name: str },
+}
+
+// Java's toString shapes: PlainTextContents.EMPTY prints "empty",
+// LiteralContents "literal{text}", TranslatableContents
+// "translation{key='...', fallback='...', args=[...]}", KeybindContents
+// "keybind{name}".
+pub fn Contents.to_string(c: Contents) -> str {
+    match c {
+        .Plain { text } => {
+            if text.is_empty() {
+                "empty"
+            } else {
+                "literal{${text}}"
+            }
+        }
+        .Translatable { key, fallback, args } => {
+            let out: str = "translation{key='${key}'"
+            match fallback {
+                .Some(fb) => out.push(", fallback='${fb}'"),
+                .None => {}
+            }
+            let rendered: Vec<str> = Vec.new()
+            for a in args {
+                rendered.push(TranslatableArg.display(a))
+            }
+            out.push(", args=[")
+            out.push(std.text.join(rendered, ", "))
+            out.push("]}")
+            out
+        }
+        .Keybind { name } => "keybind{${name}}",
+    }
+}
+
+// One match of Java's FORMAT_PATTERN "%(?:(\d+)\$)?([A-Za-z%]|$)": a '%'
+// followed by an optional "<digits>$" index group and one character of
+// [A-Za-z%], or end of input (the $ alternative, which yields an empty
+// format type). A position that does not match is skipped exactly like the
+// regex scanner advancing.
+pub struct FormatMatch {
+    pub start: u64,
+    pub end: u64,
+    pub index: Option<str>,
+    pub format_type: str,
+}
+
+fn find_format(template: str, from: u64) -> Option<FormatMatch> {
+    let i: u64 = from
+    while i < template.len() {
+        if template.byte(i) == 0x25 {
+            let j = i + 1
+            let index: Option<str> = .None
+            let digits_start = j
+            while j < template.len() && template.byte(j) >= 0x30 && template.byte(j) <= 0x39 {
+                j = j + 1
+            }
+            if j > digits_start && j < template.len() && template.byte(j) == 0x24 {
+                index = .Some(template[digits_start..j].clone())
+                j = j + 1
+            } else {
+                // The index group did not participate: the format character
+                // must sit directly after the '%'.
+                j = i + 1
+            }
+            if j < template.len() {
+                let c = template.byte(j)
+                let is_letter = (c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A)
+                if is_letter || c == 0x25 {
+                    return .Some(FormatMatch { start: i, end: j + 1, index, format_type: template[j..j + 1].clone() })
+                }
+            } else {
+                return .Some(FormatMatch { start: i, end: j, index, format_type: "" })
+            }
+        }
+        i = i + 1
+    }
+    .None
+}
+
+// Java's Integer.parseInt(digits): the regex group is \d+, overflow past
+// Integer.MAX_VALUE is a NumberFormatException, which decompose_template
+// wraps (NumberFormatException is an IllegalArgumentException).
+fn parse_position_index(digits: str) -> Option<i32> {
+    if digits.len() == 0 {
+        return .None
+    }
+    let value: i64 = 0
+    let k: u64 = 0
+    while k < digits.len() {
+        let c = digits.byte(k)
+        if c < 0x30 || c > 0x39 {
+            return .None
+        }
+        value = value * 10 + (c - 0x30).to_i64()
+        if value > 2147483647 {
+            return .None
+        }
+        k = k + 1
+    }
+    .Some(value.to_i32())
+}
+
+// Java's getArgument(index): in-range args render as components or strings,
+// out-of-range throws TranslatableFormatException("Invalid index ...").
+fn get_argument(display: str, args: Vec<TranslatableArg>, index: i32) -> Result<FormatPart, TranslatableFormatError> {
+    if index < 0 || index.to_u64() >= args.len() {
+        return .Err(TranslatableFormatError.Index { display: display.clone(), index })
+    }
+    match args.get_cloned(index.to_u64()) {
+        .Some(.Component(c)) => .Ok(.Component(c)),
+        .Some(.Str(s)) => .Ok(.Text(s)),
+        .Some(.Int(v)) => .Ok(.Text(std.text.show(v))),
+        .Some(.Double(v)) => .Ok(.Text(minecraft.nbt.java_f64_text(v))),
+        .Some(.Bool(b)) => .Ok(.Text(if b { "true" } else { "false" })),
+        .None => .Err(TranslatableFormatError.Index { display: display.clone(), index }),
+    }
+}
+
+// Java's decomposeTemplate: scan the template for FORMAT_PATTERN matches,
+// emit the literal prefixes, %% as "%", %s/%N$s as arguments; any '%' left
+// in a prefix or tail is a bare IllegalArgumentException the outer catch
+// wraps. display feeds the error messages (Java embeds the
+// TranslatableContents toString); it is computed by the caller because Java
+// builds it lazily through the exception path.
+pub fn decompose_template(display: str, template: str, args: Vec<TranslatableArg>) -> Result<Vec<FormatPart>, TranslatableFormatError> {
+    let parts: Vec<FormatPart> = Vec.new()
+    let replacement_index: i32 = 0
+    let current: u64 = 0
+    loop {
+        let m = match find_format(template, current) {
+            .Some(m) => m,
+            .None => break,
+        }
+        if m.start > current {
+            let prefix = template[current..m.start].clone()
+            if prefix.contains("%") {
+                return .Err(TranslatableFormatError.Wrapping { display: display.clone() })
+            }
+            parts.push(.Text(prefix))
+        }
+        let format_string = template[m.start..m.end].clone()
+        if m.format_type == "%" && format_string == "%%" {
+            parts.push(.Text("%"))
+        } else if m.format_type != "s" {
+            return .Err(TranslatableFormatError.Parsing {
+                display: display.clone(),
+                message: "Unsupported format: '${format_string}'",
+            })
+        } else {
+            let index = match m.index {
+                .Some(digits) => match parse_position_index(digits) {
+                    .Some(parsed) => parsed - 1,
+                    .None => return .Err(TranslatableFormatError.Wrapping { display: display.clone() }),
+                },
+                .None => {
+                    let v = replacement_index
+                    replacement_index = replacement_index + 1
+                    v
+                }
+            }
+            match get_argument(display.clone(), args, index) {
+                .Ok(part) => parts.push(part),
+                .Err(e) => return .Err(e),
+            }
+        }
+        current = m.end
+    }
+    if current < template.len() {
+        let tail = template[current..template.len()].clone()
+        if tail.contains("%") {
+            return .Err(TranslatableFormatError.Wrapping { display: display.clone() })
+        }
+        parts.push(.Text(tail))
+    }
+    .Ok(parts)
+}

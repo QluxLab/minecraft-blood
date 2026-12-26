@@ -1,0 +1,664 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.ComponentSerialization and the JSON
+// field names of Style.Serializer, the contents codecs and the click/hover
+// codecs of the 26.4 reference. JSON layer only: the stream codecs
+// (STREAM_CODEC / TRUSTED_*) are deferred with the network layer, and so is
+// flatRestrictedCodec (its size check rides on GsonHelper.encodesLongerThan
+// and the codec framework).
+//
+// The Mojang codec framework (com.mojang.datafixers / MapCodec) is not in the
+// decompiled tree, so its own error wording is unverifiable; every message
+// the reference itself provides (ExtraCodecs, the contents classes, the
+// action filters, Util.parseAndValidateUntrustedUri) is carried verbatim
+// into ComponentSerializationError, and the framework-worded sites get
+// descriptive variants (the nbt module precedent).
+//
+// JSON contract (the observable one):
+//   "text"                        -> literal
+//   ["a", "b", ...]               -> first copied, rest appended (non-empty)
+//   {"text": ...}                 -> plain contents
+//   {"translate": ..., "fallback"?, "with"?, "extra"?, "style"?}
+//   {"keybind": ...}
+//   plus "extra"/"style" on every object form. "style" nests the eleven
+//   style fields; the record codec's optional/required split for it is
+//   unverifiable (the framework is absent), so the port treats it as
+//   optional both ways and omits an empty style on encode -- round-trip
+//   identical.
+//
+// Entry points: decode/encode take the dynamic JsonValue tree (the codec's
+// decode/encode); decode_json parses strict JSON first (StrictJsonParser
+// shape) and decodes.
+
+pub enum ComponentSerializationError {
+    // ExtraCodecs.nonEmptyList: "List must have contents".
+    EmptyList,
+    // ComponentSerialization.FuzzyCodec: "No matching codec found" -- the
+    // contents object matched none of the portable codecs. (The deferred
+    // score/selector/nbt/object contents would fuzzy-match there in Java;
+    // naming them explicitly fails NotPorted instead.)
+    NoMatchingContents,
+    // TranslatableContents.filterAllowedArguments: "This value needs to be
+    // parsed as component". Also used for args that are neither primitive
+    // nor component (array/null), where Java merges both codec errors.
+    ArgNotPrimitive,
+    // ClickEvent.Action.filterForSerialization: "Click event type not
+    // allowed: OPEN_FILE" (the enum constant name: Action has no toString
+    // override).
+    ClickActionNotAllowed { action: str },
+    // Deferred payloads and forms (ShowDialog/Custom/ShowItem/ShowEntity,
+    // the shadow_color vector form, score/selector/nbt/object contents):
+    // the systems they need are unported; descriptive messages.
+    NotPorted { what: str },
+    // Wrong JSON shape for a field (the codec framework words these itself).
+    WrongType { field: str, expected: str },
+    // Missing required field (framework-worded in Java).
+    MissingField { field: str },
+    // Rejected value: carries the reference message where one exists (URI,
+    // chat character, positive int, color) or a descriptive one.
+    BadValue { field: str, detail: str },
+    // Unknown discriminator value (unknown "type"/"action" name; the
+    // StringRepresentable/dispatch wording is unported).
+    UnknownName { field: str, name: str },
+    // Top level was neither string, non-empty list, nor object.
+    UnexpectedForm,
+    // Encode side: FontDescription.CODEC refuses non-Resource fonts with
+    // "Unsupported font description type: <fontDescription>".
+    UnsupportedFont { font: str },
+    // decode_json: the input was not strict JSON at all.
+    InvalidJson,
+}
+
+// -- helpers -------------------------------------------------------------------
+
+// ExtraCodecs.CHAT_STRING: every char must pass StringUtil.isAllowedChatCharacter
+// (ch != 167 && ch >= 32 && ch != 127). Java checks UTF-16 chars; the port
+// iterates code points -- same rejection set, correct for non-ASCII.
+fn ComponentSerialization.check_chat_string(s: str) -> Result<str, str> {
+    for c in s.chars() {
+        if c == 167 || c == 127 || c < 32 {
+            return .Err("Disallowed chat character: '${std.text.from_scalar(c)}'")
+        }
+    }
+    .Ok(s.clone())
+}
+
+// Java's Util.parseAndValidateUntrustedUri via ExtraCodecs.UNTRUSTED_URI:
+// java.net.URI must parse and the lowercased scheme must be http or https
+// ("Missing protocol in URI: X" / "Unsupported protocol in URI: X"). The
+// port checks the scheme half exactly; java.net.URI's full RFC syntax
+// validation is deferred, so a malformed URI behind an allowed scheme
+// passes here and would fail in Java.
+fn ComponentSerialization.parse_untrusted_uri(uri: str) -> Result<str, str> {
+    let i: u64 = 0
+    while i < uri.len() && uri.byte(i) != 0x3A { i = i + 1 }
+    if i >= uri.len() || i == 0 {
+        return .Err("Missing protocol in URI: ${uri}")
+    }
+    if !ClickEvent.is_allowed_untrusted_uri(uri) {
+        return .Err("Unsupported protocol in URI: ${uri}")
+    }
+    .Ok(uri.clone())
+}
+
+// -- decode ----------------------------------------------------------------------
+
+// Java's ComponentSerialization.CODEC decode: string, non-empty list
+// (createFromList: first copied, rest appended), or object.
+pub fn ComponentSerialization.decode(v: minecraft.util.JsonValue) -> Component fails { ComponentSerializationError } {
+    match v {
+        minecraft.util.JsonValue.Str(s) => Component.literal(s.clone()),
+        minecraft.util.JsonValue.Array(items) => {
+            if items.is_empty() {
+                fail ComponentSerializationError.EmptyList
+            }
+            let result = Component.to_copy(ComponentSerialization.decode(items[0])?)
+            let i: u64 = 1
+            while i < items.len() {
+                Component.append(mut result, ComponentSerialization.decode(items[i])?)
+                i = i + 1
+            }
+            result
+        }
+        minecraft.util.JsonValue.Object(_) => ComponentSerialization.decode_object(v)?,
+        _ => fail ComponentSerializationError.UnexpectedForm,
+    }
+}
+
+// Java's fullCodec: contents (the compressed contents codec at the root),
+// optional "extra" (non-empty list), optional "style".
+fn ComponentSerialization.decode_object(v: minecraft.util.JsonValue) -> Component fails { ComponentSerializationError } {
+    let contents = ComponentSerialization.decode_contents(v)?
+    let siblings = match minecraft.util.JsonValue.get(v, "extra") {
+        .None => Vec.new(),
+        .Some(ev) => {
+            let items = match ev.as_array() {
+                .Some(items) => items,
+                .None => fail ComponentSerializationError.WrongType { field: "extra", expected: "list" },
+            }
+            if items.is_empty() {
+                fail ComponentSerializationError.EmptyList
+            }
+            let out: Vec<Component> = Vec.new()
+            for item in items {
+                out.push(ComponentSerialization.decode(item)?)
+            }
+            out
+        }
+    }
+    let style = match minecraft.util.JsonValue.get(v, "style") {
+        .None => Style.empty(),
+        .Some(sv) => ComponentSerialization.decode_style(sv)?,
+    }
+    Component { contents, siblings, style }
+}
+
+// Java's createLegacyComponentMatcher: a "type" key dispatches to the named
+// contents codec; without it the FuzzyCodec tries each codec in registration
+// order (text, translatable, keybind, score, selector, nbt, object), first
+// match wins. The port keeps the three portable codecs; naming a deferred
+// one fails NotPorted.
+fn ComponentSerialization.decode_contents(v: minecraft.util.JsonValue) -> Contents fails { ComponentSerializationError } {
+    match minecraft.util.JsonValue.get(v, "type") {
+        .Some(tv) => {
+            let name = match tv.as_str() {
+                .Some(s) => s,
+                .None => fail ComponentSerializationError.WrongType { field: "type", expected: "string" },
+            }
+            match name {
+                "text" => ComponentSerialization.decode_plain(v)?,
+                "translatable" => ComponentSerialization.decode_translatable(v)?,
+                "keybind" => ComponentSerialization.decode_keybind(v)?,
+                "score" => fail ComponentSerializationError.NotPorted { what: "score contents" },
+                "selector" => fail ComponentSerializationError.NotPorted { what: "selector contents" },
+                "nbt" => fail ComponentSerializationError.NotPorted { what: "nbt contents" },
+                "object" => fail ComponentSerializationError.NotPorted { what: "object contents" },
+                _ => fail ComponentSerializationError.UnknownName { field: "type", name },
+            }
+        }
+        .None => {
+            if minecraft.util.JsonValue.get(v, "text").is_some() {
+                ComponentSerialization.decode_plain(v)?
+            } else if minecraft.util.JsonValue.get(v, "translate").is_some() {
+                ComponentSerialization.decode_translatable(v)?
+            } else if minecraft.util.JsonValue.get(v, "keybind").is_some() {
+                ComponentSerialization.decode_keybind(v)?
+            } else {
+                fail ComponentSerializationError.NoMatchingContents
+            }
+        }
+    }
+}
+
+// PlainTextContents.MAP_CODEC: Codec.STRING.fieldOf("text").
+fn ComponentSerialization.decode_plain(v: minecraft.util.JsonValue) -> Contents fails { ComponentSerializationError } {
+    match minecraft.util.JsonValue.get(v, "text") {
+        .None => fail ComponentSerializationError.MissingField { field: "text" },
+        .Some(tv) => match tv.as_str() {
+            .Some(s) => Contents.Plain { text: s },
+            .None => fail ComponentSerializationError.WrongType { field: "text", expected: "string" },
+        },
+    }
+}
+
+// TranslatableContents.MAP_CODEC: "translate" (string, required), "fallback"
+// (lenient optional string: JSON null and missing both read as absent),
+// "with" (optional list of primitive-or-component args).
+fn ComponentSerialization.decode_translatable(v: minecraft.util.JsonValue) -> Contents fails { ComponentSerializationError } {
+    let key = match minecraft.util.JsonValue.get(v, "translate") {
+        .None => fail ComponentSerializationError.MissingField { field: "translate" },
+        .Some(kv) => match kv.as_str() {
+            .Some(s) => s,
+            .None => fail ComponentSerializationError.WrongType { field: "translate", expected: "string" },
+        },
+    }
+    let fallback: Option<str> = match minecraft.util.JsonValue.get(v, "fallback") {
+        .None => .None,
+        .Some(fv) => {
+            if minecraft.util.JsonValue.is_null(fv) {
+                .None
+            } else {
+                match fv.as_str() {
+                    .Some(s) => .Some(s),
+                    .None => fail ComponentSerializationError.WrongType { field: "fallback", expected: "string" },
+                }
+            }
+        }
+    }
+    let args = match minecraft.util.JsonValue.get(v, "with") {
+        .None => Vec.new(),
+        .Some(wv) => {
+            let items = match wv.as_array() {
+                .Some(items) => items,
+                .None => fail ComponentSerializationError.WrongType { field: "with", expected: "list" },
+            }
+            let out: Vec<TranslatableArg> = Vec.new()
+            for item in items {
+                out.push(ComponentSerialization.decode_arg(item)?)
+            }
+            out
+        }
+    }
+    Contents.Translatable { key, fallback, args }
+}
+
+// TranslatableContents.ARG_CODEC: primitive-or-component. The primitive side
+// validates Number/Boolean/String ("This value needs to be parsed as
+// component" otherwise); the component side is the top-level codec. Gson's
+// Integer/Long/BigDecimal boxing collapses to the port's Int/Float pair and
+// the formatted text is identical. Array/null args fail both sides in Java
+// (merged framework error); ArgNotPrimitive is the closest reference message.
+fn ComponentSerialization.decode_arg(v: minecraft.util.JsonValue) -> TranslatableArg fails { ComponentSerializationError } {
+    match v {
+        minecraft.util.JsonValue.Str(s) => .Str(s.clone()),
+        minecraft.util.JsonValue.Int(i) => .Int(i),
+        minecraft.util.JsonValue.Float(f) => .Double(f),
+        minecraft.util.JsonValue.Bool(b) => .Bool(b),
+        minecraft.util.JsonValue.Object(_) => .Component(ComponentSerialization.decode(v)?),
+        _ => fail ComponentSerializationError.ArgNotPrimitive,
+    }
+}
+
+// KeybindContents.MAP_CODEC: Codec.STRING.fieldOf("keybind").
+fn ComponentSerialization.decode_keybind(v: minecraft.util.JsonValue) -> Contents fails { ComponentSerializationError } {
+    match minecraft.util.JsonValue.get(v, "keybind") {
+        .None => fail ComponentSerializationError.MissingField { field: "keybind" },
+        .Some(kv) => match kv.as_str() {
+            .Some(s) => Contents.Keybind { name: s },
+            .None => fail ComponentSerializationError.WrongType { field: "keybind", expected: "string" },
+        },
+    }
+}
+
+// Style.Serializer.MAP_CODEC: every field optional. shadow_color takes the
+// ARGB int form only (the VECTOR4F alternative is deferred).
+fn ComponentSerialization.decode_style(v: minecraft.util.JsonValue) -> Style fails { ComponentSerializationError } {
+    match v.as_object() {
+        .None => fail ComponentSerializationError.WrongType { field: "style", expected: "object" },
+        .Some(_) => {}
+    }
+    let s = Style.empty()
+    match minecraft.util.JsonValue.get(v, "color") {
+        .None => {}
+        .Some(cv) => {
+            let name = match cv.as_str() {
+                .Some(n) => n,
+                .None => fail ComponentSerializationError.WrongType { field: "color", expected: "string" },
+            }
+            let color = try { TextColor.parse_color(name)? } catch {
+                TextColorError.OutOfRange { color: c } => fail ComponentSerializationError.BadValue { field: "color", detail: "Color value out of range: ${c}" },
+                TextColorError.InvalidValue { color: c } => fail ComponentSerializationError.BadValue { field: "color", detail: "Invalid color value: ${c}" },
+                TextColorError.InvalidName { color: c } => fail ComponentSerializationError.BadValue { field: "color", detail: "Invalid color name: ${c}" },
+            }
+            s.color = .Some(color)
+        }
+    }
+    match minecraft.util.JsonValue.get(v, "shadow_color") {
+        .None => {}
+        .Some(sv) => match sv.as_i64() {
+            .Some(i) => {
+                if i < -2147483648 || i > 2147483647 {
+                    fail ComponentSerializationError.BadValue { field: "shadow_color", detail: "Value must be within int range: ${std.text.show(i)}" }
+                }
+                s.shadow_color = .Some(i.to_i32())
+            }
+            .None => {
+                if sv.as_array().is_some() {
+                    fail ComponentSerializationError.NotPorted { what: "shadow_color vector form" }
+                }
+                fail ComponentSerializationError.WrongType { field: "shadow_color", expected: "int or [a, r, g, b]" }
+            }
+        },
+    }
+    match minecraft.util.JsonValue.get(v, "bold") {
+        .None => {}
+        .Some(bv) => match bv.as_bool() {
+            .Some(b) => s.bold = .Some(b),
+            .None => fail ComponentSerializationError.WrongType { field: "bold", expected: "bool" },
+        },
+    }
+    match minecraft.util.JsonValue.get(v, "italic") {
+        .None => {}
+        .Some(bv) => match bv.as_bool() {
+            .Some(b) => s.italic = .Some(b),
+            .None => fail ComponentSerializationError.WrongType { field: "italic", expected: "bool" },
+        },
+    }
+    match minecraft.util.JsonValue.get(v, "underlined") {
+        .None => {}
+        .Some(bv) => match bv.as_bool() {
+            .Some(b) => s.underlined = .Some(b),
+            .None => fail ComponentSerializationError.WrongType { field: "underlined", expected: "bool" },
+        },
+    }
+    match minecraft.util.JsonValue.get(v, "strikethrough") {
+        .None => {}
+        .Some(bv) => match bv.as_bool() {
+            .Some(b) => s.strikethrough = .Some(b),
+            .None => fail ComponentSerializationError.WrongType { field: "strikethrough", expected: "bool" },
+        },
+    }
+    match minecraft.util.JsonValue.get(v, "obfuscated") {
+        .None => {}
+        .Some(bv) => match bv.as_bool() {
+            .Some(b) => s.obfuscated = .Some(b),
+            .None => fail ComponentSerializationError.WrongType { field: "obfuscated", expected: "bool" },
+        },
+    }
+    match minecraft.util.JsonValue.get(v, "click_event") {
+        .None => {}
+        .Some(ev) => s.click_event = .Some(ComponentSerialization.decode_click_event(ev)?),
+    }
+    match minecraft.util.JsonValue.get(v, "hover_event") {
+        .None => {}
+        .Some(ev) => s.hover_event = .Some(ComponentSerialization.decode_hover_event(ev)?),
+    }
+    match minecraft.util.JsonValue.get(v, "insertion") {
+        .None => {}
+        .Some(iv) => match iv.as_str() {
+            .Some(t) => s.insertion = .Some(t),
+            .None => fail ComponentSerializationError.WrongType { field: "insertion", expected: "string" },
+        },
+    }
+    match minecraft.util.JsonValue.get(v, "font") {
+        .None => {}
+        .Some(fv) => {
+            // FontDescription.CODEC: Identifier.CODEC flat-mapped to Resource;
+            // AtlasSprite/PlayerSprite never decode through it.
+            let name = match fv.as_str() {
+                .Some(n) => n,
+                .None => fail ComponentSerializationError.WrongType { field: "font", expected: "string" },
+            }
+            match minecraft.resources.Identifier.try_parse(name) {
+                .Some(id) => s.font = .Some(FontDescription.Resource { id }),
+                .None => fail ComponentSerializationError.BadValue { field: "font", detail: "Invalid font identifier: ${name}" },
+            }
+        }
+    }
+    s
+}
+
+// Java's ClickEvent.CODEC: Action.CODEC.dispatch("action", ...) -- the action
+// name is validated on decode (open_file fails "Click event type not
+// allowed: OPEN_FILE"); ShowDialog/Custom are deferred.
+fn ComponentSerialization.decode_click_event(v: minecraft.util.JsonValue) -> ClickEvent fails { ComponentSerializationError } {
+    match v.as_object() {
+        .None => fail ComponentSerializationError.WrongType { field: "click_event", expected: "object" },
+        .Some(_) => {}
+    }
+    let action_name = match minecraft.util.JsonValue.get(v, "action") {
+        .None => fail ComponentSerializationError.MissingField { field: "action" },
+        .Some(av) => match av.as_str() {
+            .Some(n) => n,
+            .None => fail ComponentSerializationError.WrongType { field: "action", expected: "string" },
+        },
+    }
+    let action = match ClickAction.from_name(action_name) {
+        .Some(a) => a,
+        .None => fail ComponentSerializationError.UnknownName { field: "action", name: action_name },
+    }
+    // Action.CODEC validates allowFromServer on decode.
+    if !ClickAction.is_allowed_from_server(action) {
+        fail ComponentSerializationError.ClickActionNotAllowed { action: ClickAction.enum_name(action) }
+    }
+    match action {
+        .OpenUrl => {
+            let url = match minecraft.util.JsonValue.get(v, "url") {
+                .None => fail ComponentSerializationError.MissingField { field: "url" },
+                .Some(uv) => match uv.as_str() {
+                    .Some(s) => s,
+                    .None => fail ComponentSerializationError.WrongType { field: "url", expected: "string" },
+                },
+            }
+            match ComponentSerialization.parse_untrusted_uri(url) {
+                .Ok(_) => ClickEvent.OpenUrl { uri: url },
+                .Err(detail) => fail ComponentSerializationError.BadValue { field: "url", detail },
+            }
+        }
+        .OpenFile => {
+            match minecraft.util.JsonValue.get(v, "path") {
+                .None => fail ComponentSerializationError.MissingField { field: "path" },
+                .Some(pv) => match pv.as_str() {
+                    .Some(s) => ClickEvent.OpenFile { path: s },
+                    .None => fail ComponentSerializationError.WrongType { field: "path", expected: "string" },
+                },
+            }
+        }
+        .RunCommand => {
+            let command = match minecraft.util.JsonValue.get(v, "command") {
+                .None => fail ComponentSerializationError.MissingField { field: "command" },
+                .Some(cv) => match cv.as_str() {
+                    .Some(s) => s,
+                    .None => fail ComponentSerializationError.WrongType { field: "command", expected: "string" },
+                },
+            }
+            match ComponentSerialization.check_chat_string(command) {
+                .Ok(s) => ClickEvent.RunCommand { command: s },
+                .Err(detail) => fail ComponentSerializationError.BadValue { field: "command", detail },
+            }
+        }
+        .SuggestCommand => {
+            let command = match minecraft.util.JsonValue.get(v, "command") {
+                .None => fail ComponentSerializationError.MissingField { field: "command" },
+                .Some(cv) => match cv.as_str() {
+                    .Some(s) => s,
+                    .None => fail ComponentSerializationError.WrongType { field: "command", expected: "string" },
+                },
+            }
+            match ComponentSerialization.check_chat_string(command) {
+                .Ok(s) => ClickEvent.SuggestCommand { command: s },
+                .Err(detail) => fail ComponentSerializationError.BadValue { field: "command", detail },
+            }
+        }
+        .ShowDialog => fail ComponentSerializationError.NotPorted { what: "show_dialog click event" },
+        .ChangePage => {
+            let page = match minecraft.util.JsonValue.get(v, "page") {
+                .None => fail ComponentSerializationError.MissingField { field: "page" },
+                .Some(pv) => match pv.as_i64() {
+                    .Some(i) => i,
+                    .None => fail ComponentSerializationError.WrongType { field: "page", expected: "int" },
+                },
+            }
+            // ExtraCodecs.POSITIVE_INT: intRangeWithMessage(1, MAX, "Value must be positive: N").
+            if page < 1 {
+                fail ComponentSerializationError.BadValue { field: "page", detail: "Value must be positive: ${std.text.show(page)}" }
+            }
+            if page > 2147483647 {
+                fail ComponentSerializationError.BadValue { field: "page", detail: "Value must be within int range: ${std.text.show(page)}" }
+            }
+            ClickEvent.ChangePage { page: page.to_i32() }
+        }
+        .CopyToClipboard => {
+            match minecraft.util.JsonValue.get(v, "value") {
+                .None => fail ComponentSerializationError.MissingField { field: "value" },
+                .Some(vv) => match vv.as_str() {
+                    .Some(s) => ClickEvent.CopyToClipboard { value: s },
+                    .None => fail ComponentSerializationError.WrongType { field: "value", expected: "string" },
+                },
+            }
+        }
+        .Custom => fail ComponentSerializationError.NotPorted { what: "custom click event" },
+    }
+}
+
+// Java's HoverEvent.CODEC: Action.CODEC.dispatch("action", ...). All three
+// actions allow server data in Java; ShowItem/ShowEntity are deferred with
+// the item and entity systems.
+fn ComponentSerialization.decode_hover_event(v: minecraft.util.JsonValue) -> HoverEvent fails { ComponentSerializationError } {
+    match v.as_object() {
+        .None => fail ComponentSerializationError.WrongType { field: "hover_event", expected: "object" },
+        .Some(_) => {}
+    }
+    let action_name = match minecraft.util.JsonValue.get(v, "action") {
+        .None => fail ComponentSerializationError.MissingField { field: "action" },
+        .Some(av) => match av.as_str() {
+            .Some(n) => n,
+            .None => fail ComponentSerializationError.WrongType { field: "action", expected: "string" },
+        },
+    }
+    let action = match HoverAction.from_name(action_name) {
+        .Some(a) => a,
+        .None => fail ComponentSerializationError.UnknownName { field: "action", name: action_name },
+    }
+    match action {
+        .ShowText => {
+            match minecraft.util.JsonValue.get(v, "value") {
+                .None => fail ComponentSerializationError.MissingField { field: "value" },
+                .Some(hv) => HoverEvent.ShowText { value: ComponentSerialization.decode(hv)? },
+            }
+        }
+        .ShowItem => fail ComponentSerializationError.NotPorted { what: "show_item hover event" },
+        .ShowEntity => fail ComponentSerializationError.NotPorted { what: "show_entity hover event" },
+    }
+}
+
+// decode_json: strict JSON first (StrictJsonParser shape), then decode.
+// Java reaches this through JsonOps with an already-parsed JsonElement; the
+// parser error wording is Gson's and unported.
+pub fn ComponentSerialization.decode_json(text: str) -> Component fails { ComponentSerializationError } {
+    match minecraft.util.JsonValue.parse_strict(text) {
+        .None => fail ComponentSerializationError.InvalidJson,
+        .Some(v) => ComponentSerialization.decode(v)?,
+    }
+}
+
+// -- encode ----------------------------------------------------------------------
+
+// Java's encode direction: tryCollapseToString collapses a plain,
+// sibling-less, style-less component to a bare JSON string; otherwise the
+// object form with the contents keys at the root, "extra" when non-empty and
+// "style" when non-empty (see the header on the style field's split).
+pub fn ComponentSerialization.encode(c: Component) -> minecraft.util.JsonValue fails { ComponentSerializationError } {
+    match Component.try_collapse_to_string(c) {
+        .Some(text) => minecraft.util.JsonValue.Str(text),
+        .None => {
+            let entries: Vec<(str, minecraft.util.JsonValue)> = Vec.new()
+            match c.contents {
+                .Plain { text } => entries.push(("text", minecraft.util.JsonValue.Str(text.clone()))),
+                .Translatable { key, fallback, args } => {
+                    entries.push(("translate", minecraft.util.JsonValue.Str(key.clone())))
+                    match fallback {
+                        .Some(fb) => entries.push(("fallback", minecraft.util.JsonValue.Str(fb.clone()))),
+                        .None => {}
+                    }
+                    if !args.is_empty() {
+                        let rendered: Vec<minecraft.util.JsonValue> = Vec.new()
+                        for a in args {
+                            rendered.push(ComponentSerialization.encode_arg(a.clone())?)
+                        }
+                        entries.push(("with", minecraft.util.JsonValue.Array(rendered)))
+                    }
+                }
+                .Keybind { name } => entries.push(("keybind", minecraft.util.JsonValue.Str(name.clone()))),
+            }
+            if !c.siblings.is_empty() {
+                let rendered: Vec<minecraft.util.JsonValue> = Vec.new()
+                for sib in c.siblings {
+                    rendered.push(ComponentSerialization.encode(sib.clone())?)
+                }
+                entries.push(("extra", minecraft.util.JsonValue.Array(rendered)))
+            }
+            if !c.style.is_empty() {
+                entries.push(("style", ComponentSerialization.encode_style(c.style.clone())?))
+            }
+            minecraft.util.JsonValue.Object(entries)
+        }
+    }
+}
+
+// Java's ARG_CODEC encode: collapse a component arg to its string when
+// possible (Objects.requireNonNullElse(tryCollapseToString(), component));
+// primitives pass through.
+fn ComponentSerialization.encode_arg(a: TranslatableArg) -> minecraft.util.JsonValue fails { ComponentSerializationError } {
+    match a {
+        .Str(s) => minecraft.util.JsonValue.Str(s.clone()),
+        .Int(v) => minecraft.util.JsonValue.Int(v),
+        .Double(v) => minecraft.util.JsonValue.Float(v),
+        .Bool(b) => minecraft.util.JsonValue.Bool(b),
+        .Component(c) => match Component.try_collapse_to_string(c) {
+            .Some(text) => minecraft.util.JsonValue.Str(text),
+            .None => ComponentSerialization.encode(c.clone())?,
+        },
+    }
+}
+
+fn ComponentSerialization.encode_style(s: Style) -> minecraft.util.JsonValue fails { ComponentSerializationError } {
+    let entries: Vec<(str, minecraft.util.JsonValue)> = Vec.new()
+    match s.color {
+        .Some(c) => entries.push(("color", minecraft.util.JsonValue.Str(TextColor.serialize(c)))),
+        .None => {}
+    }
+    match s.shadow_color {
+        .Some(v) => entries.push(("shadow_color", minecraft.util.JsonValue.Int(v.to_i64()))),
+        .None => {}
+    }
+    match s.bold {
+        .Some(b) => entries.push(("bold", minecraft.util.JsonValue.Bool(b))),
+        .None => {}
+    }
+    match s.italic {
+        .Some(b) => entries.push(("italic", minecraft.util.JsonValue.Bool(b))),
+        .None => {}
+    }
+    match s.underlined {
+        .Some(b) => entries.push(("underlined", minecraft.util.JsonValue.Bool(b))),
+        .None => {}
+    }
+    match s.strikethrough {
+        .Some(b) => entries.push(("strikethrough", minecraft.util.JsonValue.Bool(b))),
+        .None => {}
+    }
+    match s.obfuscated {
+        .Some(b) => entries.push(("obfuscated", minecraft.util.JsonValue.Bool(b))),
+        .None => {}
+    }
+    match s.click_event {
+        .Some(e) => entries.push(("click_event", ComponentSerialization.encode_click_event(e.clone())?)),
+        .None => {}
+    }
+    match s.hover_event {
+        .Some(e) => entries.push(("hover_event", ComponentSerialization.encode_hover_event(e.clone())?)),
+        .None => {}
+    }
+    match s.insertion {
+        .Some(t) => entries.push(("insertion", minecraft.util.JsonValue.Str(t.clone()))),
+        .None => {}
+    }
+    match s.font {
+        .Some(f) => {
+            // FontDescription.CODEC encodes Resource as its identifier and
+            // refuses every other form.
+            match f {
+                FontDescription.Resource { id } => entries.push(("font", minecraft.util.JsonValue.Str(minecraft.resources.Identifier.to_string(id)))),
+                _ => fail ComponentSerializationError.UnsupportedFont { font: FontDescription.to_string(f) },
+            }
+        }
+        .None => {}
+    }
+    minecraft.util.JsonValue.Object(entries)
+}
+
+fn ComponentSerialization.encode_click_event(e: ClickEvent) -> minecraft.util.JsonValue fails { ComponentSerializationError } {
+    let entries: Vec<(str, minecraft.util.JsonValue)> = Vec.new()
+    entries.push(("action", minecraft.util.JsonValue.Str(ClickAction.name(ClickEvent.action(e)))))
+    match e {
+        .OpenUrl { uri } => entries.push(("url", minecraft.util.JsonValue.Str(uri.clone()))),
+        .OpenFile { path } => entries.push(("path", minecraft.util.JsonValue.Str(path.clone()))),
+        .RunCommand { command } => entries.push(("command", minecraft.util.JsonValue.Str(command.clone()))),
+        .SuggestCommand { command } => entries.push(("command", minecraft.util.JsonValue.Str(command.clone()))),
+        .ChangePage { page } => entries.push(("page", minecraft.util.JsonValue.Int(page.to_i64()))),
+        .CopyToClipboard { value } => entries.push(("value", minecraft.util.JsonValue.Str(value.clone()))),
+    }
+    minecraft.util.JsonValue.Object(entries)
+}
+
+fn ComponentSerialization.encode_hover_event(e: HoverEvent) -> minecraft.util.JsonValue fails { ComponentSerializationError } {
+    match e {
+        .ShowText { value } => {
+            let entries: Vec<(str, minecraft.util.JsonValue)> = Vec.new()
+            entries.push(("action", minecraft.util.JsonValue.Str(HoverAction.name(.ShowText))))
+            entries.push(("value", ComponentSerialization.encode(value.clone())?))
+            minecraft.util.JsonValue.Object(entries)
+        }
+    }
+}

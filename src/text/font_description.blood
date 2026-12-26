@@ -1,0 +1,33 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.FontDescription: the font a styled run
+// renders with. Java is an interface with Resource/AtlasSprite/PlayerSprite
+// records; the port is one enum. PlayerSprite is deferred with
+// world.item.component.ResolvableProfile (unported); Java's FontDescription
+// codec already refuses to encode anything but Resource, so the ported JSON
+// path never needs it.
+
+@derive(Eq)
+pub enum FontDescription {
+    Resource { id: minecraft.resources.Identifier },
+    AtlasSprite { atlas: minecraft.resources.Identifier, sprite: minecraft.resources.Identifier },
+}
+
+// Java's FontDescription.DEFAULT: Identifier.withDefaultNamespace("default").
+// Built without revalidation (the data_components.blood precedent: every id
+// here is a literal the port controls).
+pub fn FontDescription.default_font() -> FontDescription {
+    FontDescription.Resource { id: minecraft.resources.Identifier { r#namespace: "minecraft", path: "default" } }
+}
+
+// Java's record toString: Resource[id=minecraft:default],
+// AtlasSprite[atlas=minecraft:blocks, sprite=stone]. Style.toString embeds
+// it, so the layout stays exact.
+pub fn FontDescription.to_string(f: FontDescription) -> str {
+    match f {
+        .Resource { id } => "Resource[id=${minecraft.resources.Identifier.to_string(id)}]",
+        .AtlasSprite { atlas, sprite } => {
+            "AtlasSprite[atlas=${minecraft.resources.Identifier.to_string(atlas)}, sprite=${minecraft.resources.Identifier.to_string(sprite)}]"
+        }
+    }
+}

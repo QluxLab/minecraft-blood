@@ -1,0 +1,35 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.numbers.NumberFormat and its three
+// concrete formats (BlankFormat, FixedFormat, StyledFormat). Java is an
+// interface with a type() method plus NumberFormatType/NumberFormatTypes
+// (registry registration and map/stream codec dispatch through
+// BuiltInRegistries.NUMBER_FORMAT_TYPE); the type side is deferred with the
+// codec/registry systems, so the port keeps the formats themselves and their
+// registry names for documentation.
+
+pub enum NumberFormat {
+    Blank,
+    Fixed { value: Component },
+    Styled { style: Style },
+}
+
+// Java's registry names (NumberFormatTypes.bootstrap: "blank", "styled",
+// "fixed").
+pub fn NumberFormat.name(f: NumberFormat) -> str {
+    match f {
+        .Blank => "blank",
+        .Fixed { .. } => "fixed",
+        .Styled { .. } => "styled",
+    }
+}
+
+// Java's format(int): blank renders nothing, fixed renders a copy of its
+// component, styled renders the integer as literal text with the style.
+pub fn NumberFormat.format(f: NumberFormat, value: i32) -> Component {
+    match f {
+        .Blank => Component.empty(),
+        .Fixed { value } => Component.to_copy(value),
+        .Styled { style } => Component.with_style(Component.literal(std.text.show(value)), style),
+    }
+}

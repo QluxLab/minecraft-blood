@@ -1,0 +1,412 @@
+namespace minecraft.text
+
+// Core behavior tests: formatting codes, colors, styles, the component walk,
+// the translatable format engine, and the helper/common/number layers.
+// Reference behaviors asserted here come from the 26.4 decompile; the
+// JSON-layer tests live in serialization_tests.blood.
+
+// The collectors and getters take the translation table explicitly (Java
+// reads a mutable global instance; Blood has none). empty() behaves like
+// Java's pre-load state: every lookup misses.
+fn empty_language() -> minecraft.locale.Language {
+    minecraft.locale.Language.empty()
+}
+
+test "chat formatting codes and stripping" {
+    assert minecraft.ChatFormatting.code(.Black) == 0x30
+    assert minecraft.ChatFormatting.code(.Green) == 0x61
+    assert minecraft.ChatFormatting.code(.Obfuscated) == 0x6B
+    assert minecraft.ChatFormatting.code(.Reset) == 0x72
+    // Java's STRIP_FORMATTING_PATTERN is (?i)§[0-9A-FK-OR]: both cases of
+    // the hex codes strip, and a section sign without a valid code char
+    // after it stays.
+    assert minecraft.ChatFormatting.strip_formatting("§aHello§r World") == "Hello World"
+    assert minecraft.ChatFormatting.strip_formatting("§AHello") == "Hello"
+    assert minecraft.ChatFormatting.strip_formatting("abc§") == "abc§"
+    assert minecraft.ChatFormatting.strip_formatting("§z stays") == "§z stays"
+    assert minecraft.ChatFormatting.get_by_code(0x61) == .Some(.Green)
+    // Java's getByCode takes a char and lowercases it, so 'A' hits Green.
+    assert minecraft.ChatFormatting.get_by_code(0x41) == .Some(.Green)
+    assert minecraft.ChatFormatting.get_by_code(0x73) == .None
+}
+
+test "text color serialize and parse round trip" {
+    assert TextColor.serialize(TextColor.black()) == "black"
+    assert TextColor.serialize(TextColor.from_rgb(0xFF0000)) == "#FF0000"
+    assert TextColor.parse_color("red")? == TextColor.red()
+    assert TextColor.parse_color("#FF0000")? == TextColor.from_rgb(0xFF0000)
+    // Java's equals compares the value only, name included or not.
+    assert TextColor.new(16733525, .None) == TextColor.red()
+    // Integer.parseInt(_, 16) accepts a sign and underscore separators.
+    assert TextColor.parse_color("#_FF_00_00".replace("_", ""))?.value == 0xFF0000
+}
+
+test "text color parse errors carry the reference messages" {
+    // catch arms must produce the try's value type, so the detail is
+    // captured into an outer local and asserted after.
+    let captured: str = ""
+    let _ = try { TextColor.parse_color("notacolor")? } catch {
+        TextColorError.InvalidName { color } => {
+            captured = color
+            TextColor.black()
+        }
+        TextColorError.InvalidValue { color } => {
+            captured = "value:${color}"
+            TextColor.black()
+        }
+        TextColorError.OutOfRange { color } => {
+            captured = "range:${color}"
+            TextColor.black()
+        }
+    }
+    assert captured == "notacolor"
+    let captured2: str = ""
+    let _ = try { TextColor.parse_color("#GGGGGG")? } catch {
+        TextColorError.InvalidName { color } => {
+            captured2 = "name"
+            TextColor.black()
+        }
+        TextColorError.InvalidValue { color } => {
+            captured2 = "value:${color}"
+            TextColor.black()
+        }
+        TextColorError.OutOfRange { color } => {
+            captured2 = "range"
+            TextColor.black()
+        }
+    }
+    assert captured2 == "value:#GGGGGG"
+    let captured3: str = ""
+    let _ = try { TextColor.parse_color("#1234567")? } catch {
+        TextColorError.InvalidName { color } => {
+            captured3 = "name"
+            TextColor.black()
+        }
+        TextColorError.InvalidValue { color } => {
+            captured3 = "value"
+            TextColor.black()
+        }
+        TextColorError.OutOfRange { color } => {
+            captured3 = "range:${color}"
+            TextColor.black()
+        }
+    }
+    assert captured3 == "range:#1234567"
+}
+
+test "style withers keep same values and replace different ones" {
+    let s = Style.empty()
+    assert Style.is_empty(s)
+    let bold = Style.with_bold(s, .Some(true))
+    assert !Style.is_empty(bold)
+    assert bold.bold == .Some(true)
+    // Java collapses a result equal to EMPTY back to it; value-wise the
+    // same-value wither answers an equal style.
+    assert Style.with_bold(bold, .Some(true)) == bold
+    assert Style.with_bold(bold, .None) == s
+    let merged = Style.with_color(bold, .Some(TextColor.red()))
+    assert merged.bold == .Some(true)
+    assert merged.color == .Some(TextColor.red())
+}
+
+test "style legacy format application" {
+    // applyFormat: flags set true, RESET empties, colors set the color.
+    let s = Style.empty()
+    let bold = Style.apply_format(s, .Bold)
+    assert bold.bold == .Some(true)
+    assert Style.apply_format(bold, .Reset).is_empty()
+    let red = Style.apply_format(s, .Red)
+    assert red.color == TextColor.from_legacy_format(.Red)
+    // applyLegacyFormat's default branch also clears every flag to false.
+    let cleared = Style.apply_legacy_format(bold, .Red)
+    assert cleared.bold == .Some(false)
+    assert cleared.italic == .Some(false)
+    assert cleared.color == TextColor.from_legacy_format(.Red)
+    // applyFormats folds, RESET short-circuits to EMPTY.
+    let folded = Style.apply_formats(s, [.Bold, .Italic, .Red])
+    assert folded.bold == .Some(true)
+    assert folded.italic == .Some(true)
+    assert folded.color == TextColor.from_legacy_format(.Red)
+    assert Style.apply_formats(s, [.Bold, .Reset]).is_empty()
+}
+
+test "style apply_to lets the receiver win per field" {
+    let base = Style.with_bold(Style.empty(), .Some(true))
+    // Java's applyTo(other): this wins where set, other fills the gaps;
+    // either side EMPTY short-circuits.
+    let patch2 = Style.with_color(Style.empty(), .Some(TextColor.blue()))
+    let merged = Style.apply_to(base, patch2)
+    assert merged.bold == .Some(true)
+    assert merged.color == .Some(TextColor.blue())
+    assert Style.apply_to(Style.empty(), patch2) == patch2
+    assert Style.apply_to(base, Style.empty()) == base
+}
+
+test "style to_string prints the Java collector shape" {
+    let s = Style.with_obfuscated(
+        Style.with_underlined(
+            Style.with_italic(Style.with_bold(Style.with_color(Style.empty(), .Some(TextColor.red())), .Some(true)), .Some(false)),
+            .Some(true),
+        ),
+        .Some(true),
+    )
+    // "{color=red,bold,!italic,underlined,obfuscated}" -- flags print their
+    // name, "!" before it when false; absent fields are skipped.
+    assert Style.to_string(s) == "{color=red,bold,!italic,underlined,obfuscated}"
+    assert Style.to_string(Style.empty()) == "{}"
+}
+
+test "component factories and plain walk" {
+    assert Component.plain_parts(Component.literal("hi"), empty_language()) == ["hi"]
+    assert Component.empty().plain_parts(empty_language())[0] == ""
+    // Keybind renders through the default resolver: literal(name).
+    assert Component.keybind("key.jump").plain_parts(empty_language()) == ["key.jump"]
+    // Translatable seam: fallback when present, else the key itself.
+    let fb = Component.translatable_with_fallback("opt.on", "On", Vec.new())
+    assert fb.plain_parts(empty_language()) == ["On"]
+    let keyed = Component.translatable_with_args("opt.on", Vec.new())
+    assert keyed.plain_parts(empty_language()) == ["opt.on"]
+    assert Component.null_to_empty(.None).plain_parts(empty_language())[0] == ""
+    assert Component.null_to_empty(.Some("x")).plain_parts(empty_language()) == ["x"]
+}
+
+test "component append and mutators" {
+    let a = Component.literal("a")
+    let b = Component.literal("b")
+    Component.append(mut a, b)
+    assert a.siblings.len() == 1
+    assert a.plain_parts(empty_language()) == ["a", "b"]
+    // Java's append(String): empty text is a no-op.
+    Component.append_text(mut a, "")
+    assert a.siblings.len() == 1
+    Component.append_text(mut a, "c")
+    assert a.siblings.len() == 2
+    // set_style replaces.
+    Component.set_style(mut a, Style.with_bold(Style.empty(), .Some(true)))
+    assert a.style.bold == .Some(true)
+    // copy() takes the siblings; plainCopy() does not.
+    let copied = Component.to_copy(a)
+    assert copied.siblings.len() == 2
+    let plain = Component.plain_copy(a)
+    assert plain.siblings.is_empty()
+    assert plain.style.is_empty()
+}
+
+test "component try_collapse_to_string needs plain, sibling-less, style-less" {
+    assert Component.try_collapse_to_string(Component.literal("hi")) == .Some("hi")
+    assert Component.try_collapse_to_string(Component.with_format(Component.literal("hi"), .Bold)) == .None
+    let with_sib = Component.literal("a")
+    Component.append(mut with_sib, Component.literal("b"))
+    assert Component.try_collapse_to_string(with_sib) == .None
+    assert Component.try_collapse_to_string(Component.translatable_with_args("k", Vec.new())) == .None
+}
+
+test "translatable template engine happy paths" {
+    // Prefixes, %% and sequential %s.
+    let parts = decompose_template("d", "hello %s world %s!", [.Str("x"), .Int(5)])?
+    assert parts.len() == 5
+    // Positional indexes: %N$s does not move the sequential counter. The
+    // space between the two specs is its own literal part (Java emits every
+    // prefix text), so three parts come back: arg 1, " ", arg 0.
+    let pos = decompose_template("d", "%2$$s %s", [.Str("a"), .Str("b")])?
+    assert pos.len() == 3
+    match pos[1] {
+        .Text(t) => assert t == " ",
+        .Component(_) => assert false,
+    }
+    // %% collapses to a single percent; the "100" prefix is its own part.
+    let pct = decompose_template("d", "100%%", Vec.new())?
+    assert pct.len() == 2
+    match pct[0] {
+        .Text(t) => assert t == "100",
+        .Component(_) => assert false,
+    }
+    match pct[1] {
+        .Text(t) => assert t == "%",
+        .Component(_) => assert false,
+    }
+}
+
+test "translatable template engine errors" {
+    // Unsupported format carries the reference message.
+    let captured: str = ""
+    let _ = try { decompose_template("d", "%d", Vec.new())? } catch {
+        TranslatableFormatError.Parsing { message, .. } => {
+            captured = message
+            Vec.new<FormatPart>()
+        }
+        _ => ?
+    }
+    assert captured == "Unsupported format: '%d'"
+    // A bare % in a prefix/tail is wrapped (Java's bare IllegalArgumentException).
+    let wrapped = false
+    let _ = try { decompose_template("d", "a% b", Vec.new())? } catch {
+        TranslatableFormatError.Wrapping { .. } => {
+            wrapped = true
+            Vec.new<FormatPart>()
+        }
+        _ => ?
+    }
+    assert wrapped
+    // Out-of-range index.
+    let index_err: i32 = 0
+    let _ = try { decompose_template("d", "%5$$s", [.Str("x")])? } catch {
+        TranslatableFormatError.Index { index, .. } => {
+            index_err = index
+            Vec.new<FormatPart>()
+        }
+        _ => ?
+    }
+    assert index_err == 4
+    // The visit path swallows the error and renders the raw template.
+    let broken = Component.translatable_with_fallback("k", "a% b", Vec.new())
+    assert broken.plain_parts(empty_language()) == ["a% b"]
+}
+
+test "component styled walk gives siblings the self style" {
+    let root = Component.literal("a")
+    Component.set_style(mut root, Style.with_bold(Style.empty(), .Some(true)))
+    Component.append(mut root, Component.literal("b"))
+    let parts = Component.styled_parts(root, Style.empty(), empty_language())
+    assert parts.len() == 2
+    let (first_style, first_text) = parts[0]
+    let (second_style, second_text) = parts[1]
+    assert first_text == "a"
+    assert second_text == "b"
+    // The self style becomes the siblings' parent: both chunks are bold.
+    assert first_style.bold == .Some(true)
+    assert second_style.bold == .Some(true)
+}
+
+test "component get_string applies the size limit" {
+    let long = Component.literal("abcdef")
+    Component.append(mut long, Component.literal("gh"))
+    // Java counts UTF-16 units, the port UTF-8 bytes; for ASCII they agree.
+    assert Component.get_string(long, 7, empty_language()) == "abcdefg"
+    assert Component.get_string(long, 2, empty_language()) == "ab"
+    assert Component.get_string_default(long, empty_language()) == "abcdefgh"
+}
+
+test "component to_string prints contents plus style and siblings" {
+    assert Component.to_string(Component.literal("hi")) == "literal{hi}"
+    let styled = Component.with_format(Component.literal("hi"), .Bold)
+    assert Component.to_string(styled) == "literal{hi}[style={bold}]"
+    let with_sib = Component.literal("a")
+    Component.append(mut with_sib, Component.literal("b"))
+    assert Component.to_string(with_sib) == "literal{a}[siblings=[literal{b}]]"
+    // Java renders the sibling List via List.toString: nested brackets.
+    let nested = Component.literal("a")
+    Component.append(mut nested, Component.with_format(Component.literal("b"), .Bold))
+    assert Component.to_string(nested) == "literal{a}[siblings=[literal{b}[style={bold}]]]"
+}
+
+test "component utils format lists" {
+    let a = Component.literal("a")
+    let b = Component.literal("b")
+    let sep = Component.literal(", ")
+    // Empty -> empty; single -> the item copied; else separator between.
+    assert ComponentUtils.format_list(Vec.new(), sep).get_string_default(empty_language()) == ""
+    assert ComponentUtils.format_list([a.clone()], sep).plain_parts(empty_language()) == ["a"]
+    assert ComponentUtils.format_list([a.clone(), b.clone()], sep).plain_parts(empty_language()) == ["a", ", ", "b"]
+    // Default separator is gray ", ": the gray lives on the separator sibling
+    // (Java's formatList starts from the first item, so the root stays unstyled).
+    let defaulted = ComponentUtils.format_list([a.clone(), b.clone()], ComponentUtils.default_separator())
+    assert defaulted.style.color == .None
+    match defaulted.siblings.get_cloned(0) {
+        .Some(s) => assert s.style.color == TextColor.from_legacy_format(.Gray),
+        .None => assert false,
+    }
+    // format_and_sort_strings sorts before formatting.
+    let sorted = ComponentUtils.format_and_sort_strings(["pear".clone(), "apple".clone()])
+    assert sorted.plain_parts(empty_language()) == ["apple", ", ", "pear"]
+}
+
+test "component utils copy_on_click_text and merge_styles" {
+    let click = ComponentUtils.copy_on_click_text("hi")
+    // The square-brackets translatable renders its key at the locale seam;
+    // the styled literal (Java: wrapInSquareBrackets(literal.withStyle(...)))
+    // is the translatable's argument, so the click style lives there.
+    assert click.plain_parts(empty_language()) == ["chat.square_brackets"]
+    match click.contents {
+        .Translatable { args, .. } => {
+            match args.get_cloned(0) {
+                .Some(.Component(inner)) => {
+                    match inner.style.click_event {
+                        .Some(ClickEvent.CopyToClipboard { value }) => assert value == "hi",
+                        _ => assert false,
+                    }
+                    assert inner.style.hover_event.is_some()
+                    assert inner.style.insertion == .Some("hi")
+                    assert inner.style.color == TextColor.from_legacy_format(minecraft.ChatFormatting.Green)
+                }
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+    // mergeStyles: empty patch answers this; otherwise inner.applyTo(patch).
+    let base = Component.with_format(Component.literal("x"), .Bold)
+    assert ComponentUtils.merge_styles(base, Style.empty()) == base
+    let patched = ComponentUtils.merge_styles(base, Style.with_color(Style.empty(), .Some(TextColor.red())))
+    assert patched.style.bold == .Some(true)
+    assert patched.style.color == .Some(TextColor.red())
+}
+
+test "common components and number formats" {
+    assert CommonComponents.option_status(true).plain_parts(empty_language()) == ["options.on"]
+    assert CommonComponents.option_status(false).plain_parts(empty_language()) == ["options.off"]
+    let narrated = CommonComponents.join_for_narration([Component.literal("a"), Component.literal("b")])
+    assert narrated.get_string_default(empty_language()) == "a. b"
+    let lines = CommonComponents.join_lines([Component.literal("a"), Component.literal("b")])
+    assert lines.get_string_default(empty_language()) == "a\nb"
+    // days(long) passes an Int arg.
+    let d = CommonComponents.days(3)
+    match d.contents {
+        .Translatable { key, args, .. } => {
+            assert key == "gui.days"
+            assert args.len() == 1
+        }
+        _ => assert false,
+    }
+    // NumberFormat: blank renders nothing, fixed copies its component,
+    // styled renders the integer with the style.
+    assert NumberFormat.format(.Blank, 5).get_string_default(empty_language()) == ""
+    assert NumberFormat.format(.Fixed { value: Component.literal("x") }, 5).plain_parts(empty_language()) == ["x"]
+    let styled_num = NumberFormat.format(.Styled { style: Style.with_bold(Style.empty(), .Some(true)) }, 5)
+    assert styled_num.plain_parts(empty_language()) == ["5"]
+    assert styled_num.style.bold == .Some(true)
+    assert NumberFormat.name(.Styled { style: Style.empty() }) == "styled"
+}
+
+test "translatable renders through a language" {
+    // Java: TranslatableContents.decompose() asks Language.getInstance() for
+    // the key's translation -- the fallback when the key is missing, else the
+    // key itself. The port threads the Language explicitly; empty() behaves
+    // like the pre-load state.
+    let lang = minecraft.locale.Language.from_json_text("{\"menu.page\": \"Page %s of %s\", \"menu.hello\": \"Hello %s\"}")?
+    let page = Component.translatable_with_args("menu.page", [.Str("3"), .Str("5")])
+    assert page.get_string_default(lang) == "Page 3 of 5"
+    // No translation loaded: the key itself renders.
+    assert Component.translatable("menu.page").get_string_default(empty_language()) == "menu.page"
+    // The translation wins over the fallback when present ...
+    let hi = Component.translatable_with_fallback("menu.hello", "Hey %s", [.Str("you")])
+    assert hi.get_string_default(lang) == "Hello you"
+    // ... and the fallback (through the template engine) when missing.
+    let missing = Component.translatable_with_fallback("menu.absent", "Hi %s", [.Str("there")])
+    assert missing.get_string_default(lang) == "Hi there"
+    assert missing.get_string_default(empty_language()) == "Hi there"
+    // Styled visits translate too, with the sibling style inheritance intact.
+    let styled = Component.with_format(Component.translatable_with_args("menu.hello", [.Str("you")]), .Green)
+    Component.append_text(mut styled, "!")
+    // "Hello %s" decomposes into the prefix and the arg, so three chunks:
+    // "Hello ", "you", "!".
+    let parts = styled.styled_parts(Style.empty(), lang)
+    assert parts.len() == 3
+    match parts.get_cloned(0) {
+        .Some((style, text)) => {
+            assert text == "Hello "
+            assert style.color == TextColor.from_legacy_format(minecraft.ChatFormatting.Green)
+        }
+        .None => assert false,
+    }
+}

@@ -1,0 +1,375 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.Style: the eleven optional styling
+// fields every component carries. Java builds a new Style per with* call and
+// collapses results equal to the EMPTY singleton back to it; under Blood's
+// value semantics an all-None Style *is* the empty style, so isEmpty/applyTo
+// compare values and the singleton-collapse machinery (create,
+// checkEmptyAfterChange) is unobservable and dropped.
+//
+// The Serializer codecs live in component_serialization.blood with the JSON
+// field names of the 26.4 reference (color, shadow_color, bold, italic,
+// underlined, strikethrough, obfuscated, click_event, hover_event,
+// insertion, font); the trusted stream codec is deferred with the network
+// layer. Java's withColor(TextColor/ChatFormatting/int) overloads become
+// with_color / with_legacy_color / with_rgb.
+//
+// Ownership note: every wither/apply clones the receiver into a local before
+// setting one field, because moving a field out of a borrowed struct is not
+// allowed; Style is eleven Options, most of them None, so the clone is cheap.
+
+@derive(Eq)
+pub struct Style {
+    pub color: Option<TextColor>,
+    pub shadow_color: Option<i32>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underlined: Option<bool>,
+    pub strikethrough: Option<bool>,
+    pub obfuscated: Option<bool>,
+    pub click_event: Option<ClickEvent>,
+    pub hover_event: Option<HoverEvent>,
+    pub insertion: Option<str>,
+    pub font: Option<FontDescription>,
+}
+
+// Java's Style.EMPTY.
+pub fn Style.empty() -> Style {
+    Style {
+        color: .None,
+        shadow_color: .None,
+        bold: .None,
+        italic: .None,
+        underlined: .None,
+        strikethrough: .None,
+        obfuscated: .None,
+        click_event: .None,
+        hover_event: .None,
+        insertion: .None,
+        font: .None,
+    }
+}
+
+// Java's isEmpty() is `this == EMPTY`; value-wise that is exactly "no field
+// is set".
+pub fn Style.is_empty(s: Style) -> bool {
+    s.color.is_none()
+        && s.shadow_color.is_none()
+        && s.bold.is_none()
+        && s.italic.is_none()
+        && s.underlined.is_none()
+        && s.strikethrough.is_none()
+        && s.obfuscated.is_none()
+        && s.click_event.is_none()
+        && s.hover_event.is_none()
+        && s.insertion.is_none()
+        && s.font.is_none()
+}
+
+// Java's getFont(): the field, else FontDescription.DEFAULT.
+pub fn Style.get_font(s: Style) -> FontDescription {
+    match s.font {
+        .Some(f) => f.clone(),
+        .None => FontDescription.default_font(),
+    }
+}
+
+// -- withers ------------------------------------------------------------------
+// Java's shape: same value when the field already matches, else a new Style
+// (the EMPTY-collapse is value-identity here, see the header).
+
+pub fn Style.with_color(s: Style, color: Option<TextColor>) -> Style {
+    if s.color == color {
+        s
+    } else {
+        let out = s.clone()
+        out.color = color.clone()
+        out
+    }
+}
+
+pub fn Style.with_legacy_color(s: Style, f: minecraft.ChatFormatting) -> Style {
+    Style.with_color(s, TextColor.from_legacy_format(f))
+}
+
+pub fn Style.with_rgb(s: Style, rgb: i32) -> Style {
+    Style.with_color(s, .Some(TextColor.from_rgb(rgb)))
+}
+
+pub fn Style.with_shadow_color(s: Style, shadow_color: i32) -> Style {
+    if s.shadow_color == .Some(shadow_color) {
+        s
+    } else {
+        let out = s.clone()
+        out.shadow_color = .Some(shadow_color)
+        out
+    }
+}
+
+pub fn Style.without_shadow(s: Style) -> Style {
+    Style.with_shadow_color(s, 0)
+}
+
+pub fn Style.with_bold(s: Style, bold: Option<bool>) -> Style {
+    if s.bold == bold {
+        s
+    } else {
+        let out = s.clone()
+        out.bold = bold.clone()
+        out
+    }
+}
+
+pub fn Style.with_italic(s: Style, italic: Option<bool>) -> Style {
+    if s.italic == italic {
+        s
+    } else {
+        let out = s.clone()
+        out.italic = italic.clone()
+        out
+    }
+}
+
+pub fn Style.with_underlined(s: Style, underlined: Option<bool>) -> Style {
+    if s.underlined == underlined {
+        s
+    } else {
+        let out = s.clone()
+        out.underlined = underlined.clone()
+        out
+    }
+}
+
+pub fn Style.with_strikethrough(s: Style, strikethrough: Option<bool>) -> Style {
+    if s.strikethrough == strikethrough {
+        s
+    } else {
+        let out = s.clone()
+        out.strikethrough = strikethrough.clone()
+        out
+    }
+}
+
+pub fn Style.with_obfuscated(s: Style, obfuscated: Option<bool>) -> Style {
+    if s.obfuscated == obfuscated {
+        s
+    } else {
+        let out = s.clone()
+        out.obfuscated = obfuscated.clone()
+        out
+    }
+}
+
+pub fn Style.with_click_event(s: Style, click_event: Option<ClickEvent>) -> Style {
+    if s.click_event == click_event {
+        s
+    } else {
+        let out = s.clone()
+        out.click_event = click_event.clone()
+        out
+    }
+}
+
+pub fn Style.with_hover_event(s: Style, hover_event: Option<HoverEvent>) -> Style {
+    if s.hover_event == hover_event {
+        s
+    } else {
+        let out = s.clone()
+        out.hover_event = hover_event.clone()
+        out
+    }
+}
+
+pub fn Style.with_insertion(s: Style, insertion: Option<str>) -> Style {
+    if s.insertion == insertion {
+        s
+    } else {
+        let out = s.clone()
+        out.insertion = insertion.clone()
+        out
+    }
+}
+
+pub fn Style.with_font(s: Style, font: Option<FontDescription>) -> Style {
+    if s.font == font {
+        s
+    } else {
+        let out = s.clone()
+        out.font = font.clone()
+        out
+    }
+}
+
+// -- legacy format application ------------------------------------------------
+
+// Java's applyFormat: the five flag codes set their flag true, RESET answers
+// EMPTY, and any color code sets the color (fromLegacyFormat). The result is
+// a raw new Style (no EMPTY collapse).
+pub fn Style.apply_format(s: Style, f: minecraft.ChatFormatting) -> Style {
+    match f {
+        minecraft.ChatFormatting.Obfuscated => {
+            let out = s.clone()
+            out.obfuscated = .Some(true)
+            out
+        }
+        minecraft.ChatFormatting.Bold => {
+            let out = s.clone()
+            out.bold = .Some(true)
+            out
+        }
+        minecraft.ChatFormatting.Strikethrough => {
+            let out = s.clone()
+            out.strikethrough = .Some(true)
+            out
+        }
+        minecraft.ChatFormatting.Underline => {
+            let out = s.clone()
+            out.underlined = .Some(true)
+            out
+        }
+        minecraft.ChatFormatting.Italic => {
+            let out = s.clone()
+            out.italic = .Some(true)
+            out
+        }
+        minecraft.ChatFormatting.Reset => Style.empty(),
+        _ => {
+            let out = s.clone()
+            out.color = TextColor.from_legacy_format(f)
+            out
+        }
+    }
+}
+
+// Java's applyLegacyFormat: the default branch additionally clears every
+// flag to false before setting the color.
+pub fn Style.apply_legacy_format(s: Style, f: minecraft.ChatFormatting) -> Style {
+    match f {
+        minecraft.ChatFormatting.Obfuscated => Style.apply_format(s, f),
+        minecraft.ChatFormatting.Bold => Style.apply_format(s, f),
+        minecraft.ChatFormatting.Strikethrough => Style.apply_format(s, f),
+        minecraft.ChatFormatting.Underline => Style.apply_format(s, f),
+        minecraft.ChatFormatting.Italic => Style.apply_format(s, f),
+        minecraft.ChatFormatting.Reset => Style.empty(),
+        _ => {
+            let out = s.clone()
+            out.color = TextColor.from_legacy_format(f)
+            out.bold = .Some(false)
+            out.italic = .Some(false)
+            out.underlined = .Some(false)
+            out.strikethrough = .Some(false)
+            out.obfuscated = .Some(false)
+            out
+        }
+    }
+}
+
+// Java's applyFormats(ChatFormatting...): fold applyFormat's switch over the
+// list, answering EMPTY on the first RESET.
+pub fn Style.apply_formats(s: Style, formats: Vec<minecraft.ChatFormatting>) -> Style {
+    let out = s.clone()
+    for f in formats {
+        match f {
+            minecraft.ChatFormatting.Obfuscated => out.obfuscated = .Some(true),
+            minecraft.ChatFormatting.Bold => out.bold = .Some(true),
+            minecraft.ChatFormatting.Strikethrough => out.strikethrough = .Some(true),
+            minecraft.ChatFormatting.Underline => out.underlined = .Some(true),
+            minecraft.ChatFormatting.Italic => out.italic = .Some(true),
+            minecraft.ChatFormatting.Reset => return Style.empty(),
+            _ => out.color = TextColor.from_legacy_format(f),
+        }
+    }
+    out
+}
+
+// Java's applyTo(other): this wins per field where set; either side being
+// EMPTY short-circuits (value-wise).
+pub fn Style.apply_to(s: Style, other: Style) -> Style {
+    if s.is_empty() {
+        other
+    } else if other.is_empty() {
+        s
+    } else {
+        let out = s.clone()
+        if other.color.is_some() && s.color.is_none() { out.color = other.color.clone() }
+        if other.shadow_color.is_some() && s.shadow_color.is_none() { out.shadow_color = other.shadow_color.clone() }
+        if other.bold.is_some() && s.bold.is_none() { out.bold = other.bold.clone() }
+        if other.italic.is_some() && s.italic.is_none() { out.italic = other.italic.clone() }
+        if other.underlined.is_some() && s.underlined.is_none() { out.underlined = other.underlined.clone() }
+        if other.strikethrough.is_some() && s.strikethrough.is_none() { out.strikethrough = other.strikethrough.clone() }
+        if other.obfuscated.is_some() && s.obfuscated.is_none() { out.obfuscated = other.obfuscated.clone() }
+        if other.click_event.is_some() && s.click_event.is_none() { out.click_event = other.click_event.clone() }
+        if other.hover_event.is_some() && s.hover_event.is_none() { out.hover_event = other.hover_event.clone() }
+        if other.insertion.is_some() && s.insertion.is_none() { out.insertion = other.insertion.clone() }
+        if other.font.is_some() && s.font.is_none() { out.font = other.font.clone() }
+        out
+    }
+}
+
+// Java's Style.toString collector: "{color=..., shadowColor=..., bold,
+// !italic, ..., clickEvent=..., hoverEvent=..., insertion=..., font=...}"
+// with ',' separators; flag strings print "!" before the name when false.
+// The inner Collector class is unrolled into the two helpers below plus one
+// match per field (Java skips every absent field).
+fn style_entry(name: str, rendered: str) -> str {
+    "${name}=${rendered}"
+}
+
+fn style_flag(name: str, value: Option<bool>) -> Option<str> {
+    match value {
+        .Some(v) => .Some(if v { name.clone() } else { "!${name}" }),
+        .None => .None,
+    }
+}
+
+pub fn Style.to_string(s: Style) -> str {
+    let parts: Vec<str> = Vec.new()
+    match s.color {
+        .Some(c) => parts.push(style_entry("color", TextColor.to_string(c))),
+        .None => {}
+    }
+    match s.shadow_color {
+        .Some(v) => parts.push(style_entry("shadowColor", std.text.show(v))),
+        .None => {}
+    }
+    match style_flag("bold", s.bold) {
+        .Some(p) => parts.push(p),
+        .None => {}
+    }
+    match style_flag("italic", s.italic) {
+        .Some(p) => parts.push(p),
+        .None => {}
+    }
+    match style_flag("underlined", s.underlined) {
+        .Some(p) => parts.push(p),
+        .None => {}
+    }
+    match style_flag("strikethrough", s.strikethrough) {
+        .Some(p) => parts.push(p),
+        .None => {}
+    }
+    match style_flag("obfuscated", s.obfuscated) {
+        .Some(p) => parts.push(p),
+        .None => {}
+    }
+    match s.click_event {
+        .Some(e) => parts.push(style_entry("clickEvent", ClickEvent.to_string(e))),
+        .None => {}
+    }
+    match s.hover_event {
+        .Some(e) => parts.push(style_entry("hoverEvent", HoverEvent.to_string(e))),
+        .None => {}
+    }
+    match s.insertion {
+        .Some(v) => parts.push(style_entry("insertion", v)),
+        .None => {}
+    }
+    match s.font {
+        .Some(f) => parts.push(style_entry("font", FontDescription.to_string(f))),
+        .None => {}
+    }
+    let out: str = "{"
+    out.push(std.text.join(parts, ","))
+    out.push("}")
+    out
+}

@@ -1,0 +1,207 @@
+namespace minecraft.locale
+
+// Port of net.minecraft.locale.Language: the translation table the chat
+// render path consults for translatable components (TranslatableContents
+// asks Language.getInstance() at visit time; see src/text/component.blood).
+//
+// Deviations from Java:
+// - Java holds a mutable global instance (getInstance/inject). Blood has no
+//   mutable globals, so the Language is threaded explicitly through the text
+//   module's render seam; Language.empty() stands in for the pre-load state.
+// - Java's DEFAULT_INSTANCE parses /assets/minecraft/lang/en_us.json from the
+//   jar at class-init. Vanilla assets may not be bundled (repo legal
+//   boundary), so the default is empty: every lookup misses and
+//   get_or_default returns the key or the fallback -- exactly Java's
+//   behavior before any lang file loads.
+// - isDefaultRightToLeft exists as a field but is always false: no RTL
+//   locale data is ported. getVisualOrder (visual-order text) stays deferred
+//   with the rest of the rendering stack.
+// - DeprecatedTranslationsInfo (deprecated-key remapping loaded from default
+//   resources) is asset-dependent and stays deferred.
+// - GsonHelper.convertToString returns the RAW literal text of numeric
+//   primitives; the port's JsonValue normalizes numbers at parse time, so a
+//   value like 1.50 renders as 1.5. Lang files use strings in practice.
+
+pub struct Language {
+    entries: std.Map<str, str>,
+    right_to_left: bool,
+}
+
+@derive(Eq)
+pub enum LocaleError {
+    // The document root is not a JSON object. Java casts the parse result to
+    // JsonObject unchecked; the port fails with a typed error instead.
+    NotAnObject,
+    // An entry value is not a JSON primitive. Java: GsonHelper.convertToString
+    // throws "Expected <key> to be a string, was <type>".
+    ExpectedString { key: str, found: str },
+    // The document does not parse. Java: JsonParseException, logged and the
+    // file skipped during bootstrap; the wording is unverifiable without
+    // Gson, so no message is carried.
+    InvalidJson,
+}
+
+pub fn Language.empty() -> Language {
+    let entries = std.Map.new<str, str>()
+    Language { entries, right_to_left: false }
+}
+
+// Java's Language.has(elementId): containsKey.
+pub fn Language.has(lang: Language, key: str) -> bool {
+    lang.entries.contains(key)
+}
+
+// Java's getOrDefault(elementId) / getOrDefault(elementId, defaultValue),
+// collapsed into one function: default .None means the single-argument form,
+// which defaults to the key itself.
+pub fn Language.get_or_default(lang: Language, key: str, default: Option<str>) -> str {
+    match lang.entries.lookup(key) {
+        .Some(v) => v.clone(),
+        .None => match default {
+            .Some(d) => d.clone(),
+            .None => key.clone(),
+        },
+    }
+}
+
+// Java's Language.isDefaultRightToLeft(); always false in the port (no RTL
+// locale data).
+pub fn Language.is_default_right_to_left(lang: Language) -> bool {
+    lang.right_to_left
+}
+
+// -- loading --------------------------------------------------------------------
+
+// Java's UNSUPPORTED_FORMAT_PATTERN = %(\d+\$)?[\d.]*[df], applied with
+// replaceAll("%$1s") in loadFromJson: legacy numeric placeholders (%d, %1$d,
+// %.2f) become component placeholders (%s, %1$s) before the template engine
+// ever sees them.
+fn is_format_digit(b: u8) -> bool {
+    b >= 0x30 && b <= 0x39
+}
+
+// Matches the pattern at `start` (s[start] must be '%'): greedy optional
+// "digits$" group, then the longest [\d.]* run that still lets [df] match,
+// backtracking one character at a time like the regex engine. Returns the
+// match end (exclusive) and the group ("digits$" or none).
+fn scan_java_format(s: str, start: u64) -> Option<(u64, Option<str>)> {
+    let j = start + 1
+    let group1: Option<str> = .None
+    let k = j
+    while k < s.len() && is_format_digit(s.byte(k)) {
+        k = k + 1
+    }
+    if k > j && k < s.len() && s.byte(k) == 0x24 {
+        group1 = .Some(s[j..k + 1].clone())
+        j = k + 1
+    }
+    let end = j
+    while end < s.len() && (is_format_digit(s.byte(end)) || s.byte(end) == 0x2E) {
+        end = end + 1
+    }
+    loop {
+        if end < s.len() {
+            let b = s.byte(end)
+            if b == 0x64 || b == 0x66 {
+                return .Some((end + 1, group1))
+            }
+        }
+        if end == j {
+            return .None
+        }
+        end = end - 1
+    }
+}
+
+// UTF-8 lead byte -> sequence width. Only lead bytes are ever queried.
+fn utf8_width(b: u8) -> u64 {
+    if b < 0x80 {
+        1
+    } else if b < 0xE0 {
+        2
+    } else if b < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+fn sanitize_value(value: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < value.len() {
+        if value.byte(i) == 0x25 {
+            match scan_java_format(value, i) {
+                .Some((end, group1)) => {
+                    out.push("%")
+                    match group1 {
+                        .Some(g) => out.push(g),
+                        .None => {}
+                    }
+                    out.push("s")
+                    i = end
+                }
+                .None => {
+                    out.push(value[i..i + 1].clone())
+                    i = i + 1
+                }
+            }
+        } else {
+            let w = utf8_width(value.byte(i))
+            out.push(value[i..i + w].clone())
+            i = i + w
+        }
+    }
+    out
+}
+
+// Java's GsonHelper.convertToString for one entry value: primitives only.
+// Null/Array/Object fail with the reference's shape ("Expected <key> to be a
+// string, was <TYPE>"); the type names follow GsonHelper.getType.
+fn value_to_string(value: minecraft.util.JsonValue, key: str) -> str fails { LocaleError } {
+    match value {
+        .Str(s) => s.clone(),
+        .Int(i) => std.text.show<i64>(i),
+        .Float(f) => std.text.show<f64>(f),
+        .Bool(b) => if b { "true" } else { "false" },
+        .Array(_) => fail LocaleError.ExpectedString { key: key.clone(), found: "ARRAY" },
+        .Object(_) => fail LocaleError.ExpectedString { key: key.clone(), found: "OBJECT" },
+        .Null => fail LocaleError.ExpectedString { key: key.clone(), found: "NULL" },
+    }
+}
+
+// Java's Language.loadFromJson: a flat JSON object of key -> translation.
+// GSON.fromJson is strict here, so the strict parser is used; every value is
+// converted with GsonHelper.convertToString semantics and sanitized.
+pub fn Language.from_json_text(text: str) -> Language fails { LocaleError } {
+    let root = match minecraft.util.JsonValue.parse_strict(text) {
+        .Some(v) => v,
+        .None => fail LocaleError.InvalidJson,
+    }
+    let entries = match root.as_object() {
+        .Some(pairs) => pairs,
+        .None => fail LocaleError.NotAnObject,
+    }
+    let out = Language.empty()
+    let i: u64 = 0
+    while i < entries.len() {
+        match entries.get_cloned(i) {
+            .Some((key, value)) => {
+                let raw = value_to_string(value, key)?
+                out.entries.insert(key, sanitize_value(raw))
+            }
+            .None => {}
+        }
+        i = i + 1
+    }
+    out
+}
+
+// Java reads lang files from the classpath during bootstrap; the port reads a
+// user-provided path (vanilla assets may not be bundled). Multi-file merging
+// per locale (Java's service loaders) is not ported; load one document and
+// build on it, or keep several Language instances.
+pub fn Language.load_file(path: str) -> Language needs { std.sys.Fs } fails { LocaleError, std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    Language.from_json_text(text)?
+}

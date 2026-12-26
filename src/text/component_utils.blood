@@ -1,0 +1,125 @@
+namespace minecraft.text
+
+// Port of net.minecraft.network.chat.ComponentUtils: the portable helpers.
+// Deferred with their dependencies: resolve/resolveStyle (ResolutionContext +
+// registry lookups), fromMessage (brigadier Message), isTranslationResolvable
+// (Language). mergeStyles is ported once, in its @CheckReturnValue Component
+// form -- the MutableComponent form mutates in place, and the pure form is
+// the observable behavior. Java's Comparable-bounded formatAndSortList is
+// ported for its one concrete use (string lists, sorted); the generic form
+// needs an ordering trait Blood does not have yet.
+
+pub const ComponentUtils.DEFAULT_SEPARATOR_TEXT: str = ", "
+
+// Java's Component.literal(", ").withStyle(ChatFormatting.GRAY).
+pub fn ComponentUtils.default_separator() -> Component {
+    Component.with_format(Component.literal(ComponentUtils.DEFAULT_SEPARATOR_TEXT), minecraft.ChatFormatting.Gray)
+}
+
+pub fn ComponentUtils.default_no_style_separator() -> Component {
+    Component.literal(ComponentUtils.DEFAULT_SEPARATOR_TEXT)
+}
+
+// Java's mergeStyles(@CheckReturnValue Component, Style): empty style ->
+// this; empty inner style -> copy with the patch; inner equal to the patch ->
+// this; else inner.applyTo(patch) (inner wins per field, the patch fills the
+// gaps -- note this is the reverse of Component.withStyle, where the patch
+// wins).
+pub fn ComponentUtils.merge_styles(c: Component, style: Style) -> Component {
+    if style.is_empty() {
+        c
+    } else {
+        let inner = c.style.clone()
+        if inner.is_empty() {
+            Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: style.clone() }
+        } else if inner == style {
+            c
+        } else {
+            Component { contents: c.contents.clone(), siblings: c.siblings.clone(), style: inner.apply_to(style) }
+        }
+    }
+}
+
+fn component_identity(c: Component) -> Component {
+    c.clone()
+}
+
+// Java's formatList(Collection<? extends T>, Component separator,
+// Function<T, Component> formatter): empty -> empty component; one -> the
+// formatted item copied; else a fold with the separator between items.
+pub fn ComponentUtils.format_list_with_formatter<T: std.Clone>(values: Vec<T>, separator: Component, formatter: fn(T) -> Component) -> Component {
+    if values.is_empty() {
+        return Component.empty()
+    }
+    // Java starts from formatter.apply(values.get(0)) -- the first element
+    // itself, aliased and then mutated -- and appends separator + item for
+    // every remaining element. Value semantics make the first element a copy
+    // here; the aliasing side effect Java has on the input list is unobservable.
+    match values.get_cloned(0) {
+        .Some(v) => {
+            let result = formatter(v)
+            let i: u64 = 1
+            while i < values.len() {
+                Component.append(mut result, separator.clone())
+                match values.get_cloned(i) {
+                    .Some(next) => Component.append(mut result, formatter(next)),
+                    .None => {}
+                }
+                i = i + 1
+            }
+            result
+        }
+        .None => Component.empty(),
+    }
+}
+
+// Java's formatList(Collection<? extends Component>, Component separator).
+pub fn ComponentUtils.format_list(values: Vec<Component>, separator: Component) -> Component {
+    ComponentUtils.format_list_with_formatter(values, separator, component_identity)
+}
+
+// Java's formatList(..., Optional<? extends Component> separator, ...):
+// DataFixUtils.orElse(separator, DEFAULT_SEPARATOR).
+pub fn ComponentUtils.format_list_with_optional_separator<T: std.Clone>(values: Vec<T>, separator: Option<Component>, formatter: fn(T) -> Component) -> Component {
+    match separator {
+        .Some(s) => ComponentUtils.format_list_with_formatter(values, s.clone(), formatter),
+        .None => ComponentUtils.format_list_with_formatter(values, ComponentUtils.default_separator(), formatter),
+    }
+}
+
+fn string_green(s: str) -> Component {
+    Component.with_format(Component.literal(s), minecraft.ChatFormatting.Green)
+}
+
+// Java's formatList(Collection<String>): formatAndSortList with a green
+// literal per item -- sorted, unlike the plain formatList path.
+pub fn ComponentUtils.format_and_sort_strings(values: Vec<str>) -> Component {
+    if values.is_empty() {
+        return CommonComponents.empty()
+    }
+    if values.len() == 1 {
+        return string_green(values[0])
+    }
+    let sorted = values.clone()
+    sorted.sort()
+    ComponentUtils.format_list_with_formatter(sorted, ComponentUtils.default_separator(), string_green)
+}
+
+// Java's Component.translatable("chat.square_brackets", inner).
+pub fn ComponentUtils.wrap_in_square_brackets(inner: Component) -> Component {
+    let args: Vec<TranslatableArg> = Vec.new()
+    args.push(.Component(inner.clone()))
+    Component.translatable_with_args("chat.square_brackets", args)
+}
+
+// Java's copyOnClickText(String): a green "[text]" that copies on click and
+// shows the chat.copy.click tooltip. The Java version builds the style with
+// a capturing lambda; the port chains the pure withers instead.
+pub fn ComponentUtils.copy_on_click_text(text: str) -> Component {
+    let style = Style.empty()
+        .with_legacy_color(minecraft.ChatFormatting.Green)
+        .with_click_event(.Some(ClickEvent.CopyToClipboard { value: text.clone() }))
+        .with_hover_event(.Some(HoverEvent.ShowText { value: Component.translatable_with_args("chat.copy.click", Vec.new()) }))
+        .with_insertion(.Some(text.clone()))
+    ComponentUtils.wrap_in_square_brackets(Component.with_style(Component.literal(text), style))
+}
