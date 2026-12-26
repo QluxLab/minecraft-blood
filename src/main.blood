@@ -4,7 +4,8 @@ namespace minecraft
 // into a GameConfig, opens the game window and drives the client main loop
 // one run_tick per presented frame until the window closes. The world,
 // renderer and GUI are not ported yet; the loop schedules their future work
-// (see mainloop/).
+// (see mainloop/), and host window events flow through the input backend
+// (see window/).
 
 pub const TITLE: str = "minecraft-blood"
 
@@ -13,12 +14,16 @@ pub enum Msg {
     Quit
 }
 
-@derive(Copy)
-pub struct BootstrapState {}
+pub struct BootstrapState {
+    backend: window.InputBackend = window.InputBackend.new(),
+}
 
-priv fn draw(_s: BootstrapState, mut v: ui.View<Msg>) {
+priv fn draw(s: BootstrapState, mut v: ui.View<Msg>) {
     v.col("root", ui.Box {}) { v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
+        // Live field check for the input backend: the label of the last game
+        // input event converted from host events.
+        v.text("input", s.backend.last_label(), ui.StyleId.none())
     }
 }
 
@@ -74,16 +79,33 @@ pub fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Stdio, std.sys.Cl
     let state = BootstrapState {}
     let client = ClientLoop.new(std.sys.Clock.now(), 0)
 
-    // One iteration per presented frame: poll the window, run the game-time
+    // One iteration per presented frame: poll the host events, convert each
+    // one through the input backend, route it to the scene, run the game-time
     // step, then build and present the frame. Closing the window or pressing
     // Escape ends the loop; the client stops with it.
     let open = true
     while open && client.is_running() {
         open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
-            sh.poll_inputs_with(12, mut into, mut w, mut state, text, draw, on)
+            // Route with Window.route_event_with instead of poll_inputs_with:
+            // the backend sees every host event, the scene sees the same
+            // stream for bindings, clicks and fields.
+            let n = sh.poll_window(12, mut into, mut w, text)
+            let alive = true
+            let i: u64 = 0u64
+            while alive && i < n {
+                state.backend.ingest(into[i])
+                alive = sh.route_event_with(into[i], mut w, mut state, draw, on)
+                i += 1
+            }
+            alive
         }
         if open {
+            // Seam: the frame's input events are consumed by the world tick,
+            // the GUI and the renderer (the KeyboardHandler/MouseHandler
+            // port lands here). Bootstrap has no consumer yet, so the log is
+            // drained each frame to stay frame-sized.
+            let _ = state.backend.take_events()
             client.run_tick(std.sys.Clock.now(), true)
             w.input_with(mut state, .Tick { now_ns: std.sys.Clock.now() }, draw, on)
             w.invalidate()

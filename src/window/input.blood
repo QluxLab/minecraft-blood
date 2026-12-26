@@ -1,0 +1,247 @@
+// Port of net/minecraft/client/input (MC 26.4): the event records and the
+// modifier/shortcut checks of InputWithModifiers. Upstream builds these from
+// SDL events (SDLEventHandler.pollEvents turns SDL_KeyboardEvent,
+// SDL_TextInputEvent and SDL_MouseButtonEvent into them); the port reads the
+// pkg/ui wire instead, so the key space, modifiers and buttons are pkg/ui's
+// (ui.KeyIn, ui.Mods, ui.Button) rather than SDL's. Upstream names and SDL
+// constant values stay as comments at each mapping so the conversion remains
+// auditable.
+
+namespace minecraft.window
+
+// Upstream: MouseButtonInfo.java. SDL_BUTTON_LEFT = 1, MIDDLE = 2, RIGHT = 3.
+// Upstream buttons 4/5 (isMouse4/isMouse5) never reach this port: the X11
+// shell turns them into EV_SCROLL wheel deltas, and pkg/ui's Button has only
+// Left/Right/Middle.
+@derive(Copy, Eq, Show)
+pub struct MouseButtonInfo {
+    pub button: ui.Button,
+    pub mods: ui.Mods,
+}
+
+pub fn MouseButtonInfo.new(button: ui.Button, mods: ui.Mods) -> MouseButtonInfo {
+    MouseButtonInfo { button, mods }
+}
+
+pub fn MouseButtonInfo.is_left_mouse(i: MouseButtonInfo) -> bool {
+    i.button == ui.Button.Left
+}
+
+pub fn MouseButtonInfo.is_middle_mouse(i: MouseButtonInfo) -> bool {
+    i.button == ui.Button.Middle
+}
+
+pub fn MouseButtonInfo.is_right_mouse(i: MouseButtonInfo) -> bool {
+    i.button == ui.Button.Right
+}
+
+// Upstream: KeyEvent.java + InputWithModifiers.java. `key` is the named key or
+// character the wire decoded; `shortcut` is what upstream calls `keycode` /
+// `shortcutKey` -- the ASCII codepoint of the chord character ('a' = 97,
+// 'c' = 99, 'v' = 118, 'x' = 120). The pkg/ui wire delivers chord characters
+// as lowercase ASCII (EV_KEY with `a` = the char, or EV_TEXT) and named keys
+// with no keysym, so `shortcut` is the character codepoint for Char keys and 0
+// for named keys.
+@derive(Copy, Eq, Show)
+pub struct KeyEvent {
+    pub key: ui.KeyIn,
+    pub shortcut: u32,
+    pub mods: ui.Mods,
+    pub repeat: bool,
+}
+
+pub fn KeyEvent.new(key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> KeyEvent {
+    let shortcut = match key {
+        .Char { ch } => ch,
+        _ => 0u32,
+    }
+    KeyEvent { key, shortcut, mods, repeat }
+}
+
+// Upstream SDL scancodes (InputConstants), kept as comments: ESCAPE = 41,
+// RETURN = 40, SPACE = 44, TAB = 43, RIGHT = 79, LEFT = 80, DOWN = 81,
+// UP = 82, KP_ENTER = 88. The pkg/ui wire has no separate numpad enter
+// (it arrives as a plain Enter or Char '\r'), so the two checks that also
+// accept 88 test Enter only.
+pub fn KeyEvent.is_escape(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Escape
+}
+
+pub fn KeyEvent.is_selection(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Enter || e.key == ui.KeyIn.Space
+}
+
+pub fn KeyEvent.is_confirmation(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Enter
+}
+
+pub fn KeyEvent.is_left(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Left
+}
+
+pub fn KeyEvent.is_right(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Right
+}
+
+pub fn KeyEvent.is_up(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Up
+}
+
+pub fn KeyEvent.is_down(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Down
+}
+
+pub fn KeyEvent.is_cycle_focus(e: KeyEvent) -> bool {
+    e.key == ui.KeyIn.Tab
+}
+
+// Modifier slots. Upstream checks SDL KMOD masks: shift & 3, alt & 768
+// (LALT|RCTRL... LALT|RALT), control & 192 (LCTRL|RCTRL), and the quirk-aware
+// control & InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER (192 off macOS, 3072 =
+// KMOD_META on macOS). The pkg/ui wire already normalizes all of that into
+// ui.Mods before delivery -- Linux/Windows map Ctrl to the cmd slot (bit 0)
+// and Super/Win to the ctrl slot, macOS sends Cmd as bit 0 -- so reading the
+// normalized slots here reproduces upstream's WithQuirk semantics on every
+// platform without carrying InputQuirks itself (REPLACE_CTRL_KEY_WITH_CMD_KEY
+// is absorbed by pkg/ui; the other quirks belong to MouseHandler, not ported).
+pub fn KeyEvent.has_shift_down(e: KeyEvent) -> bool {
+    e.mods.shift
+}
+
+pub fn KeyEvent.has_alt_down(e: KeyEvent) -> bool {
+    e.mods.opt
+}
+
+pub fn KeyEvent.has_control_down(e: KeyEvent) -> bool {
+    e.mods.cmd
+}
+
+// Upstream shortcuts, all with the quirk-aware control mask, no shift and no
+// alt: select all 'a' = 97, copy 'c' = 99, paste 'v' = 118, cut 'x' = 120.
+pub fn KeyEvent.is_select_all(e: KeyEvent) -> bool {
+    e.shortcut == 97u32 && e.has_control_down() && !e.mods.shift && !e.mods.opt
+}
+
+pub fn KeyEvent.is_copy(e: KeyEvent) -> bool {
+    e.shortcut == 99u32 && e.has_control_down() && !e.mods.shift && !e.mods.opt
+}
+
+pub fn KeyEvent.is_paste(e: KeyEvent) -> bool {
+    e.shortcut == 118u32 && e.has_control_down() && !e.mods.shift && !e.mods.opt
+}
+
+pub fn KeyEvent.is_cut(e: KeyEvent) -> bool {
+    e.shortcut == 120u32 && e.has_control_down() && !e.mods.shift && !e.mods.opt
+}
+
+// Upstream: CharacterEvent.java, built from SDL_TEXTINPUT. The pkg/ui wire
+// delivers the codepoint in EV_TEXT's `b` slot (already filtered to >= 32 by
+// the shell's push_text).
+@derive(Copy, Eq, Show)
+pub struct CharacterEvent {
+    pub codepoint: u32,
+}
+
+pub fn CharacterEvent.new(codepoint: u32) -> CharacterEvent {
+    CharacterEvent { codepoint }
+}
+
+pub fn CharacterEvent.codepoint_as_string(e: CharacterEvent) -> str {
+    std.text.from_scalar(e.codepoint)
+}
+
+// Upstream: StringUtil.isAllowedChatCharacter -- anything except the section
+// sign (167), DEL (127) and control characters (< 32). Space (32) is allowed.
+pub fn CharacterEvent.is_allowed_chat_character(e: CharacterEvent) -> bool {
+    e.codepoint != 167u32 && e.codepoint >= 32u32 && e.codepoint != 127u32
+}
+
+// Upstream: MouseButtonEvent.java. Upstream x/y are window-coordinate doubles;
+// the pkg/ui wire carries 1/16-point fixed-point window coordinates, divided
+// by 16 at ingest (backend.blood).
+@derive(Copy, Eq, Show)
+pub struct MouseButtonEvent {
+    pub x: f32,
+    pub y: f32,
+    pub info: MouseButtonInfo,
+}
+
+pub fn MouseButtonEvent.new(x: f32, y: f32, info: MouseButtonInfo) -> MouseButtonEvent {
+    MouseButtonEvent { x, y, info }
+}
+
+pub fn MouseButtonEvent.is_left_mouse(e: MouseButtonEvent) -> bool {
+    e.info.is_left_mouse()
+}
+
+pub fn MouseButtonEvent.is_middle_mouse(e: MouseButtonEvent) -> bool {
+    e.info.is_middle_mouse()
+}
+
+pub fn MouseButtonEvent.is_right_mouse(e: MouseButtonEvent) -> bool {
+    e.info.is_right_mouse()
+}
+
+pub fn MouseButtonEvent.has_shift_down(e: MouseButtonEvent) -> bool {
+    e.info.mods.shift
+}
+
+pub fn MouseButtonEvent.has_alt_down(e: MouseButtonEvent) -> bool {
+    e.info.mods.opt
+}
+
+pub fn MouseButtonEvent.has_control_down(e: MouseButtonEvent) -> bool {
+    e.info.mods.cmd
+}
+
+// Upstream: PreeditEvent.java -- IME composition state, consumed by the text
+// field widget. Deviations from upstream, both forced by the wire:
+// - Upstream counts UTF-16 indices and takes a null text for "no event"; the
+//   pkg/ui wire sends UTF-8 byte offsets (char boundaries by contract) and
+//   empty text for "none", so the factory returns an Option and splits at
+//   byte offsets. The split logic itself mirrors upstream exactly.
+// - toFormattedText() is not ported: rendering preedit needs the Component /
+//   text system, which the port does not have yet.
+pub struct PreeditEvent {
+    pub full_text: str,
+    pub caret_position: u64,
+    pub blocks: Vec<str>,
+    pub focused_block: u64,
+}
+
+priv fn byte_sub(s: str, from: u64, to: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(to - from)
+    b.push_str_range(s, from, to - from)
+    b.into_str_lossy()
+}
+
+// Mirrors PreeditEvent.fromSdlTextEditing: negative selection start puts the
+// caret at the end; a positive selection length splits into prefix (focused
+// when present), selected and suffix blocks; a degenerate selection (end <=
+// caret) keeps the whole text as one block.
+pub fn PreeditEvent.from_sdl_text_editing(text: str, selection_start: i64, selection_length: i64) -> Option<PreeditEvent> {
+    if text.len == 0 {
+        return .None
+    }
+    let total = text.len.to_i64()
+    let caret = if selection_start < 0 { total } else { std.num.min(selection_start, total) }
+    let blocks: Vec<str> = []
+    let focused_block: u64 = 0u64
+    if selection_length > 0 {
+        let end = std.num.min(caret + selection_length, total)
+        if end > caret {
+            if caret > 0 {
+                blocks.push(byte_sub(text, 0, caret.to_u64()))
+                focused_block = 1u64
+            }
+            blocks.push(byte_sub(text, caret.to_u64(), end.to_u64()))
+            if end < total {
+                blocks.push(byte_sub(text, end.to_u64(), text.len))
+            }
+        }
+    }
+    if blocks.len() == 0 {
+        blocks.push(text.clone())
+    }
+    .Some(PreeditEvent { full_text: text.clone(), caret_position: caret.to_u64(), blocks, focused_block })
+}
