@@ -1,0 +1,104 @@
+
+namespace minecraft.core.component
+
+// Port of net.minecraft.core.component.DataComponentMap (the SimpleMap
+// implementation; Java's interface also carries lazy composite/filter views
+// and an EMPTY constant).
+//
+// Java keys the map by DataComponentType identity in a
+// Reference2ObjectArrayMap; the port keys by the type's network id (u32) in
+// a std.OrderedMap, which gives structural equality and deterministic
+// iteration order. Values are stored as NBT Tags through the type's to_tag /
+// from_tag functions, because Blood cannot hold heterogeneous V values in
+// one map. Java's EMPTY becomes empty() (a const cannot build a map).
+//
+// Deferred with the Codec framework: CODEC/makeCodec serialization and the
+// network stream form. The TypedDataComponent entry iterator is replaced by
+// entry_pairs() exposing raw (id, Tag) pairs. Java's Builder addValidator is
+// dropped: its invariant checks live in the ported types' from_tag
+// validation instead. set/without/add_all return new maps (the Builder's
+// mutate-then-build collapse), composite merges eagerly -- Java's lazy view
+// agrees on every get(). Java's T is a reference (no clone); the port's V
+// values are cloned on the way in, so typed setters need V: std.Clone.
+
+@derive(Eq)
+pub struct DataComponentMap {
+    priv entries: std.OrderedMap<u32, minecraft.nbt.Tag>,
+}
+
+pub fn DataComponentMap.empty() -> DataComponentMap {
+    DataComponentMap { entries: std.OrderedMap.new() }
+}
+
+pub fn DataComponentMap.has<V: std.Clone>(map: DataComponentMap, ty: DataComponentType<V>) -> bool {
+    map.entries.contains(ty.network_id)
+}
+
+pub fn DataComponentMap.get_raw(map: DataComponentMap, network_id: u32) -> Option<minecraft.nbt.Tag> {
+    map.entries.get_cloned(network_id)
+}
+
+pub fn DataComponentMap.get_typed<V: std.Clone>(map: DataComponentMap, ty: DataComponentType<V>) -> Option<V> {
+    let got = map.entries.get_cloned(ty.network_id)
+    match got {
+        .Some(tag) => {
+            // from_tag is a move-convention fn field (see DataComponentType);
+            // handing the tag over makes the decoded value owned.
+            let dec = ty.from_tag
+            dec(move tag)
+        }
+        .None => .None,
+    }
+}
+
+pub fn DataComponentMap.with<V: std.Clone>(map: DataComponentMap, ty: DataComponentType<V>, value: V) -> DataComponentMap {
+    let entries = map.entries.clone()
+    entries.insert(ty.network_id, enc_of(ty, value))
+    DataComponentMap { entries }
+}
+
+// enc/dec fn fields cannot be dot-called; binding then calling is the
+// established pattern (see util/util_goldens.blood's Vec3 codec test).
+pub fn enc_of<V: std.Clone>(ty: DataComponentType<V>, value: V) -> minecraft.nbt.Tag {
+    let enc = ty.to_tag
+    enc(value.clone()).clone()
+}
+
+pub fn DataComponentMap.without<V: std.Clone>(map: DataComponentMap, ty: DataComponentType<V>) -> DataComponentMap {
+    let entries = map.entries.clone()
+    entries.remove(ty.network_id)
+    DataComponentMap { entries }
+}
+
+pub fn DataComponentMap.add_all(map: DataComponentMap, other: DataComponentMap) -> DataComponentMap {
+    let entries = map.entries.clone()
+    for (id, tag) in other.entries.entries() {
+        entries.insert(id, tag.clone())
+    }
+    DataComponentMap { entries }
+}
+
+pub fn DataComponentMap.composite(prototype: DataComponentMap, overrides: DataComponentMap) -> DataComponentMap {
+    DataComponentMap.add_all(prototype, overrides)
+}
+
+// Java filters by Predicate<DataComponentType<?>>; the port's ids are the
+// types' identity, so the predicate runs on network ids.
+pub fn DataComponentMap.filter(map: DataComponentMap, keep: fn(u32) -> bool) -> DataComponentMap {
+    let entries = std.OrderedMap.new()
+    for (id, tag) in map.entries.entries() {
+        if keep(id) { entries.insert(id, tag.clone()) }
+    }
+    DataComponentMap { entries }
+}
+
+pub fn DataComponentMap.size(map: DataComponentMap) -> u64 { map.entries.len() }
+
+pub fn DataComponentMap.is_empty(map: DataComponentMap) -> bool { map.entries.is_empty() }
+
+// Java's keySet(): Set<DataComponentType<?>> -- the port returns network ids.
+pub fn DataComponentMap.key_ids(map: DataComponentMap) -> Vec<u32> { map.entries.keys() }
+
+pub fn DataComponentMap.entry_pairs(map: DataComponentMap) -> Vec<(u32, minecraft.nbt.Tag)> {
+    map.entries.entries()
+}

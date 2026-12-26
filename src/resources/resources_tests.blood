@@ -1,0 +1,165 @@
+
+namespace minecraft.resources
+
+// Identifier / ResourceKey behavior against the decompiled
+// net/minecraft/resources/ reference: parsing rules, validation, ordering,
+// derived names, and the STRING_UTF8 wire form.
+
+test "parse splits namespace and path" {
+    let id = Identifier.parse("minecraft:stone")?
+    assert id.r#namespace == "minecraft"
+    assert id.path == "stone"
+    let other = Identifier.parse("mymod:swords/rare")?
+    assert other.r#namespace == "mymod"
+    assert other.path == "swords/rare"
+}
+
+test "parse defaults the namespace" {
+    let id = Identifier.parse("stone")?
+    assert id.r#namespace == Identifier.DEFAULT_NAMESPACE
+    assert id.path == "stone"
+    // a leading ':' leaves an empty namespace, which the default fills
+    let led = Identifier.parse(":stone")?
+    assert led.r#namespace == "minecraft"
+    assert led.path == "stone"
+}
+
+test "parse rejects invalid namespaces and paths" {
+    // uppercase namespace -> IdentifierException "Non [a-z0-9_.-] ..."
+    assert Identifier.try_parse("MOD:stone") is .None
+    // ':' is not a valid path character
+    assert Identifier.try_parse("a:b:c") is .None
+    // spaces are invalid on both sides
+    assert Identifier.try_parse("my mod:stone") is .None
+    assert Identifier.try_parse("mymod:big stone") is .None
+    // ".." namespace is rejected explicitly
+    assert Identifier.try_parse("..:stone") is .None
+    // but dots, dashes and underscores are fine
+    let ok = Identifier.parse("my.mod-1:a_b.c/d")?
+    assert ok.r#namespace == "my.mod-1"
+    assert ok.path == "a_b.c/d"
+    // the failing constructors reject the same inputs
+    let bad = Identifier.try_build("MOD", "stone")
+    assert bad is .None
+}
+
+test "try_parse accepts what parse produces" {
+    let direct = std.Option.get(Identifier.try_parse("mymod:leaf"))?
+    let parsed = Identifier.parse("mymod:leaf")?
+    assert direct == parsed
+    assert Identifier.try_build("mymod", "leaf") == .Some(parsed)
+    assert Identifier.try_build("MOD", "leaf") is .None
+}
+
+test "with_default_namespace validates the path" {
+    let id = Identifier.with_default_namespace("stone")?
+    assert id.r#namespace == "minecraft"
+    assert Identifier.try_build("x", "y") is .Some(_)
+}
+
+test "with_path, with_prefix and with_suffix" {
+    let id = Identifier.parse("mymod:a/b")?
+    let replaced = Identifier.with_path(id, "c")?
+    assert replaced.r#namespace == "mymod"
+    assert replaced.path == "c"
+    let prefixed = Identifier.with_prefix(id, "pre_")?
+    assert prefixed.path == "pre_a/b"
+    let suffixed = Identifier.with_suffix(id, "_suf")?
+    assert suffixed.path == "a/b_suf"
+    // validation applies to the new path, keeping the old namespace
+    // validation applies to the new path, keeping the old namespace: an
+    // invalid replacement leaves the fallback in place
+    let sentinel = Identifier.parse("fallback:fb")?
+    let rejected = Identifier.with_path(id, "C") ?? sentinel
+    assert rejected == sentinel
+    let accepted = Identifier.with_path(id, "ok") ?? sentinel
+    assert accepted == Identifier.parse("mymod:ok")?
+}
+
+test "derived names follow Java" {
+    let id = Identifier.parse("mymod:stone")?
+    assert Identifier.to_string(id) == "mymod:stone"
+    assert Identifier.to_language_key(id) == "mymod.stone"
+    assert Identifier.to_short_language_key(id) == "mymod.stone"
+    assert Identifier.to_short_string(id) == "mymod:stone"
+    assert Identifier.to_debug_filename(id) == "mymod_stone"
+    let plain = Identifier.parse("stone")?
+    assert Identifier.to_short_language_key(plain) == "stone"
+    assert Identifier.to_short_string(plain) == "stone"
+}
+
+test "compare orders by path first, then namespace" {
+    let a = Identifier.parse("minecraft:aaa")?
+    let b = Identifier.parse("other:aaa")?
+    let c = Identifier.parse("minecraft:bbb")?
+    // same path: namespace breaks the tie (minecraft < other)
+    assert Identifier.compare(a, b) == .Less
+    // different path dominates the namespace
+    assert Identifier.compare(a, c) == .Less
+    assert Identifier.compare(a, Identifier.parse("minecraft:aaa")?) == .Equal
+}
+
+test "identifiers are structural map keys" {
+    let ids = std.Map.new<Identifier, str>()
+    ids.insert(Identifier.parse("stone")?, "block.stone")
+    ids.insert(Identifier.parse("mymod:stone")?, "mymod.stone")
+    assert ids.len() == 2
+    assert ids.get(Identifier.parse("minecraft:stone")?)? == "block.stone"
+    assert ids.lookup(Identifier.parse("minecraft:stone")?) == .Some("block.stone")
+}
+
+test "stream codec round-trips and matches STRING_UTF8" {
+    let id = Identifier.parse("mymod:stone")?
+    let w = std.bytes.Writer.new()
+    identifier_encode(id, mut w)
+    // the golden: STRING_UTF8 of the same text produces identical bytes
+    // (varint length prefix + utf8 body, like ByteBufCodecs.STRING_UTF8)
+    let w2 = std.bytes.Writer.new()
+    minecraft.util.utf8_string_encode("mymod:stone", 32767, mut w2)
+    assert w.view_of() == w2.view_of()
+    let r = std.bytes.Reader.new(w.view_of())
+    assert identifier_decode(mut r) == .Some(id)
+}
+
+test "stream decode rejects invalid identifier text" {
+    // length-prefixed "BAD ns" is not a valid identifier
+    let w = std.bytes.Writer.new()
+    minecraft.util.utf8_string_encode("BAD ns", 32767, mut w)
+    let r = std.bytes.Reader.new(w.view_of())
+    assert identifier_decode(mut r) is .None
+    // truncated buffer decodes to None
+    let r2 = std.bytes.Reader.new([])
+    assert identifier_decode(mut r2) is .None
+}
+
+test "resource key creation, checks and text" {
+    let item_reg = ResourceKey.create_registry_key(Identifier.parse("minecraft:item")?)
+    assert item_reg.registry_name == ResourceKey.ROOT_REGISTRY_NAME
+    assert item_reg.identifier == Identifier.parse("minecraft:item")?
+    assert ResourceKey.to_string(item_reg) == "ResourceKey[minecraft:root / minecraft:item]"
+
+    let stone = ResourceKey.create(item_reg.identifier, Identifier.parse("minecraft:stone")?)
+    assert stone.registry_name == item_reg.identifier
+    // isFor compares against the registry key's own identifier
+    assert ResourceKey.is_for(stone, item_reg)
+    assert !ResourceKey.is_for(stone, ResourceKey.create_registry_key(Identifier.parse("minecraft:block")?))
+
+    let derived = ResourceKey.dependent(stone, item_reg, "_fire")?
+    assert derived.identifier == Identifier.parse("minecraft:stone_fire")?
+    assert derived.registry_name == item_reg.identifier
+    assert ResourceKey.registry_key(stone) == item_reg
+}
+
+test "resource key stream codec carries the element identifier" {
+    let key = ResourceKey.create(
+        Identifier.parse("minecraft:item")?,
+        Identifier.parse("mymod:gem")?
+    )
+    let w = std.bytes.Writer.new()
+    resource_key_encode(key, mut w)
+    let r = std.bytes.Reader.new(w.view_of())
+    let decoded = std.Option.get(resource_key_decode(mut r))?
+    assert decoded.identifier == key.identifier
+    // decode rebuilds under the root registry name, like createRegistryKey
+    assert decoded.registry_name == ResourceKey.ROOT_REGISTRY_NAME
+}

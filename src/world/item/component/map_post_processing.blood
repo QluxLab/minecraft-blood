@@ -1,0 +1,55 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.MapPostProcessing. Java gives
+// this type no persistent codec at all (it is network-only, hence transient
+// in the port), so there is no real SNBT form; the minimal Int encoding here
+// exists only to fill the type's to_tag/from_tag function fields, and the
+// transient flag marks it unpersistable. Wire form: the enum id varint.
+
+@derive(Eq)
+pub enum MapPostProcessing {
+    Lock,
+    Scale,
+}
+
+pub fn MapPostProcessing.id(p: MapPostProcessing) -> i32 {
+    match p {
+        .Lock => 0,
+        .Scale => 1,
+    }
+}
+
+pub fn MapPostProcessing.by_id(id: i32) -> Option<MapPostProcessing> {
+    match id {
+        0 => .Some(.Lock),
+        1 => .Some(.Scale),
+        _ => .None,
+    }
+}
+
+pub fn MapPostProcessing.to_tag(p: MapPostProcessing) -> minecraft.nbt.Tag {
+    .Int(MapPostProcessing.id(p))
+}
+
+pub fn MapPostProcessing.from_tag(move tag: minecraft.nbt.Tag) -> Option<MapPostProcessing> {
+    match tag {
+        minecraft.nbt.Tag.Int(i) => MapPostProcessing.by_id(i),
+        _ => .None,
+    }
+}
+
+pub fn map_post_processing_encode(p: MapPostProcessing, mut w: std.bytes.Writer) {
+    minecraft.util.write_var_int(MapPostProcessing.id(p), mut w)
+}
+
+pub fn map_post_processing_decode(mut r: std.bytes.Reader) -> Option<MapPostProcessing> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(id) => MapPostProcessing.by_id(id),
+        .None => .None,
+    }
+}
+
+pub fn MapPostProcessing.stream_codec() -> minecraft.util.StreamCodec<MapPostProcessing> {
+    minecraft.util.StreamCodec.leaf(map_post_processing_encode, map_post_processing_decode)
+}

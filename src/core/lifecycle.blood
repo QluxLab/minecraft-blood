@@ -1,0 +1,38 @@
+
+namespace minecraft.core
+
+// com.mojang.serialization.Lifecycle is an external DFU class and is not in
+// the decompiled tree. What the ported subset needs from it is exactly what
+// MappedRegistry uses: stable()/experimental() values and add() to aggregate
+// per-registration info into the registry lifecycle. DFU carries further
+// states nothing here reads, so the port keeps the two; the to_string format
+// below is port-local (DFU's own text format is not verifiable from the tree).
+
+@derive(Eq)
+pub enum Lifecycle {
+    Stable,
+    Experimental,
+}
+
+pub fn Lifecycle.stable() -> Lifecycle { .Stable }
+
+pub fn Lifecycle.experimental() -> Lifecycle { .Experimental }
+
+// DFU combines lifecycles keeping the least stable one: experimental wins
+// over stable on either side.
+pub fn Lifecycle.add(a: Lifecycle, b: Lifecycle) -> Lifecycle {
+    match a {
+        .Experimental => .Experimental,
+        .Stable => match b {
+            .Experimental => .Experimental,
+            .Stable => .Stable,
+        },
+    }
+}
+
+pub fn Lifecycle.to_string(l: Lifecycle) -> str {
+    match l {
+        .Stable => "stable",
+        .Experimental => "experimental",
+    }
+}

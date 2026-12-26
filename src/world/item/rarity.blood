@@ -1,0 +1,82 @@
+
+namespace minecraft.world.item
+
+// Port of net.minecraft.world.item.Rarity. Java pairs a StringRepresentable
+// name-codec (SNBT form: the serialized name) with an id-based enum stream
+// codec; both carry over. Java's ChatFormatting color field is presentation
+// only and is dropped. byName(name, default) loses its default parameter
+// (the caller applies the default); byId stays.
+
+@derive(Eq)
+pub enum Rarity {
+    Common,
+    Uncommon,
+    Rare,
+    Epic,
+}
+
+pub fn Rarity.id(r: Rarity) -> i32 {
+    match r {
+        .Common => 0,
+        .Uncommon => 1,
+        .Rare => 2,
+        .Epic => 3,
+    }
+}
+
+pub fn Rarity.serialized_name(r: Rarity) -> str {
+    match r {
+        .Common => "common",
+        .Uncommon => "uncommon",
+        .Rare => "rare",
+        .Epic => "epic",
+    }
+}
+
+pub fn Rarity.by_id(id: i32) -> Option<Rarity> {
+    match id {
+        0 => .Some(.Common),
+        1 => .Some(.Uncommon),
+        2 => .Some(.Rare),
+        3 => .Some(.Epic),
+        _ => .None,
+    }
+}
+
+pub fn Rarity.by_name(name: str) -> Option<Rarity> {
+    match name {
+        "common" => .Some(.Common),
+        "uncommon" => .Some(.Uncommon),
+        "rare" => .Some(.Rare),
+        "epic" => .Some(.Epic),
+        _ => .None,
+    }
+}
+
+// SNBT/NBT form: the StringRepresentable name.
+pub fn Rarity.to_tag(r: Rarity) -> minecraft.nbt.Tag {
+    .String(Rarity.serialized_name(r))
+}
+
+pub fn Rarity.from_tag(move tag: minecraft.nbt.Tag) -> Option<Rarity> {
+    match tag {
+        minecraft.nbt.Tag.String(s) => Rarity.by_name(s),
+        _ => .None,
+    }
+}
+
+// Wire form: ByteBufCodecs.enumCodec by id (varint).
+pub fn rarity_encode(r: Rarity, mut w: std.bytes.Writer) {
+    minecraft.util.write_var_int(Rarity.id(r), mut w)
+}
+
+pub fn rarity_decode(mut r: std.bytes.Reader) -> Option<Rarity> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(id) => Rarity.by_id(id),
+        .None => .None,
+    }
+}
+
+pub fn Rarity.stream_codec() -> minecraft.util.StreamCodec<Rarity> {
+    minecraft.util.StreamCodec.leaf(rarity_encode, rarity_decode)
+}

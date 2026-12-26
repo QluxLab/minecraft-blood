@@ -1,0 +1,83 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.UseCooldown: a record of
+// (float seconds, Optional<Identifier> cooldownGroup). Java's codec checks
+// seconds with POSITIVE_FLOAT; that check lives in from_tag/decode here. The
+// SNBT form is a compound {seconds: float, cooldown_group: string} where the
+// group key is only present when set (Java's optionalFieldOf). Wire form:
+// FLOAT plus an optional Identifier (bool flag + STRING_UTF8).
+
+@derive(Eq)
+pub struct UseCooldown {
+    pub seconds: f32,
+    pub cooldown_group: Option<minecraft.resources.Identifier>,
+}
+
+// Java's convenience constructor UseCooldown(seconds).
+pub fn UseCooldown.of(seconds: f32) -> UseCooldown {
+    UseCooldown { seconds, cooldown_group: .None }
+}
+
+// Java: (int)(this.seconds * 20.0F) -- the (int) cast truncates toward zero;
+// seconds is validated positive, so saturation and wrapping cannot differ.
+pub fn UseCooldown.ticks(c: UseCooldown) -> i32 {
+    std.f32.trunc(c.seconds * 20.0).to_i32()
+}
+
+pub fn UseCooldown.to_tag(c: UseCooldown) -> minecraft.nbt.Tag {
+    let comp: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    comp.insert("seconds", .Float(c.seconds))
+    match c.cooldown_group {
+        .Some(g) => comp.insert("cooldown_group", minecraft.resources.Identifier.to_tag(g)),
+        .None => {}
+    }
+    .Compound(comp)
+}
+
+pub fn UseCooldown.from_tag(move tag: minecraft.nbt.Tag) -> Option<UseCooldown> {
+    match tag {
+        minecraft.nbt.Tag.Compound(c) => {
+            let seconds = match c.get_cloned("seconds") {
+                .Some(.Float(f)) => { if f <= 0.0 { return .None } else { f } }
+                .Some(_) => return .None,
+                .None => return .None,
+            }
+            let group: Option<minecraft.resources.Identifier> = match c.get_cloned("cooldown_group") {
+                .Some(t) => match minecraft.resources.Identifier.from_tag(t) {
+                    .Some(g) => .Some(g),
+                    .None => return .None,
+                },
+                .None => .None,
+            }
+            .Some(UseCooldown { seconds, cooldown_group: group })
+        }
+        _ => .None,
+    }
+}
+
+pub fn use_cooldown_encode(c: UseCooldown, mut w: std.bytes.Writer) {
+    minecraft.util.f32_encode(c.seconds, mut w)
+    match c.cooldown_group {
+        .Some(g) => {
+            minecraft.util.bool_encode(true, mut w)
+            minecraft.resources.identifier_encode(g, mut w)
+        }
+        .None => minecraft.util.bool_encode(false, mut w),
+    }
+}
+
+pub fn use_cooldown_decode(mut r: std.bytes.Reader) -> Option<UseCooldown> {
+    let seconds = match minecraft.util.f32_decode(mut r) { .Some(v) => v, .None => return .None }
+    let has_group = match minecraft.util.bool_decode(mut r) { .Some(v) => v, .None => return .None }
+    let group: Option<minecraft.resources.Identifier> = if has_group {
+        match minecraft.resources.identifier_decode(mut r) { .Some(g) => .Some(g), .None => return .None }
+    } else {
+        .None
+    }
+    .Some(UseCooldown { seconds, cooldown_group: group })
+}
+
+pub fn UseCooldown.stream_codec() -> minecraft.util.StreamCodec<UseCooldown> {
+    minecraft.util.StreamCodec.leaf(use_cooldown_encode, use_cooldown_decode)
+}

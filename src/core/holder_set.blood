@@ -1,0 +1,116 @@
+
+namespace minecraft.core
+
+// Port of net.minecraft.core.HolderSet (the interface plus its Direct and
+// Named implementations; Java's ListBacked base class folds into the two
+// variants). HolderSet holds Holder values, so V: Eq + Clone as there.
+//
+// Deviations from Java (all deliberate):
+// - unwrap()'s Either<TagKey, List<Holder>> (datafixers' Either, not ported)
+//   splits into unwrap_key() plus contents_list().
+// - Java's Named.contents() throws while unbound and get(index) throws out
+//   of range; the port answers empty/None instead.
+// - Java's Direct.contains builds a lazily-cached identity set; the port
+//   compares Holders structurally (derive(Eq)), matching Direct's record
+//   equality and standing in for Reference identity as elsewhere.
+// - Named.contains is value.is(key): Java compares interned ResourceKeys by
+//   identity, the port structurally.
+// - bind() is package-private on Java's Named; the port exposes it and makes
+//   it a no-op clone on Direct (Java's type system prevents the call).
+// - The emptyNamed(owner, key) test helper and the Function/E... direct()
+//   overloads are dropped; direct(Vec) covers the real callers.
+
+@derive(Eq)
+pub enum HolderSet<V: std.Eq + std.Clone> {
+    Direct { contents: Vec<Holder<V>> },
+    Named { owner: minecraft.resources.ResourceKey, key: minecraft.tags.TagKey, contents: Option<Vec<Holder<V>>> },
+}
+
+pub fn HolderSet.empty<V: std.Eq + std.Clone>() -> HolderSet<V> {
+    .Direct { contents: Vec.new() }
+}
+
+pub fn HolderSet.direct<V: std.Eq + std.Clone>(values: Vec<Holder<V>>) -> HolderSet<V> {
+    .Direct { contents: values.clone() }
+}
+
+// Java: new HolderSet.Named<>(owner, key) -- unbound until bind().
+pub fn HolderSet.named_unbound<V: std.Eq + std.Clone>(owner: minecraft.resources.ResourceKey, key: minecraft.tags.TagKey) -> HolderSet<V> {
+    .Named { owner: owner.clone(), key: key.clone(), contents: .None }
+}
+
+pub fn HolderSet.bind<V: std.Eq + std.Clone>(set: HolderSet<V>, contents: Vec<Holder<V>>) -> HolderSet<V> {
+    match set {
+        .Named { owner, key, .. } => .Named { owner: owner.clone(), key: key.clone(), contents: .Some(contents.clone()) },
+        .Direct { .. } => set.clone(),
+    }
+}
+
+pub fn HolderSet.size<V: std.Eq + std.Clone>(set: HolderSet<V>) -> u64 {
+    match set {
+        .Direct { contents } => contents.len(),
+        .Named { contents, .. } => match contents {
+            .Some(cs) => cs.len(),
+            .None => 0,
+        },
+    }
+}
+
+pub fn HolderSet.is_bound<V: std.Eq + std.Clone>(set: HolderSet<V>) -> bool {
+    match set {
+        .Direct { .. } => true,
+        .Named { contents, .. } => match contents {
+            .Some(_) => true,
+            .None => false,
+        },
+    }
+}
+
+pub fn HolderSet.get<V: std.Eq + std.Clone>(set: HolderSet<V>, index: u64) -> Option<Holder<V>> {
+    match set {
+        .Direct { contents } => contents.get_cloned(index),
+        .Named { contents, .. } => match contents {
+            .Some(cs) => cs.get_cloned(index),
+            .None => .None,
+        },
+    }
+}
+
+pub fn HolderSet.contains<V: std.Eq + std.Clone>(set: HolderSet<V>, value: Holder<V>) -> bool {
+    match set {
+        .Direct { contents } => contents.contains(value.clone()),
+                // Java: value.is(this.key) -> boundTags anyMatch(bound.isFor(tag.registry,
+        // tag.location)); TagKey is a structural record, so Holder.is_tag's
+        // equality check is the same comparison.
+        .Named { key, .. } => Holder.is_tag(value, key.clone()),
+    }
+}
+
+pub fn HolderSet.can_serialize_in<V: std.Eq + std.Clone>(set: HolderSet<V>, owner: minecraft.resources.ResourceKey) -> bool {
+    match set {
+        .Direct { .. } => true,
+        .Named { owner: set_owner, .. } => set_owner == owner,
+    }
+}
+
+pub fn HolderSet.unwrap_key<V: std.Eq + std.Clone>(set: HolderSet<V>) -> Option<minecraft.tags.TagKey> {
+    match set {
+        .Direct { .. } => .None,
+        .Named { key, .. } => .Some(key.clone()),
+    }
+}
+
+// The tag key itself (Java: Named.key()).
+pub fn HolderSet.key<V: std.Eq + std.Clone>(set: HolderSet<V>) -> Option<minecraft.tags.TagKey> {
+    HolderSet.unwrap_key(set)
+}
+
+pub fn HolderSet.contents_list<V: std.Eq + std.Clone>(set: HolderSet<V>) -> Vec<Holder<V>> {
+    match set {
+        .Direct { contents } => contents.clone(),
+        .Named { contents, .. } => match contents {
+            .Some(cs) => cs.clone(),
+            .None => Vec.new(),
+        },
+    }
+}

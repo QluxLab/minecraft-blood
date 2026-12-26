@@ -1,0 +1,77 @@
+
+namespace minecraft.resources
+
+// Port of net.minecraft.resources.ResourceKey: a registry name plus an
+// element identifier, the key every registry entry is stored under.
+//
+// Java's ResourceKey<T> carries a phantom type parameter used only for
+// compile-time typing (the runtime object is registryName + identifier); the
+// port drops it and is non-generic. Java interns keys in a weak-value map so
+// identity (==) and equality coincide; Blood has no interning, so keys are
+// compared structurally (derive(Eq)) -- one live key per (registry, element)
+// in practice, which is what the interning guarantees upstream.
+//
+// Deferred: the per-registry-key Codec generics (Codec framework not ported);
+// only the wire form is provided. The dependent(UnaryOperator) overload
+// collapses to the suffix form here.
+
+@derive(Eq, Hash)
+pub struct ResourceKey {
+    pub registry_name: Identifier,
+    pub identifier: Identifier,
+}
+
+// Registries.ROOT_REGISTRY_NAME (core.registries.Registries is deferred; the
+// constant lives here until that module ports).
+pub const ResourceKey.ROOT_REGISTRY_NAME: Identifier = Identifier { r#namespace: "minecraft", path: "root" }
+
+pub fn ResourceKey.create(registry_name: Identifier, location: Identifier) -> ResourceKey {
+    ResourceKey { registry_name: registry_name.clone(), identifier: location.clone() }
+}
+
+pub fn ResourceKey.create_registry_key_with_root(root: Identifier, identifier: Identifier) -> ResourceKey {
+    ResourceKey.create(root, identifier)
+}
+
+pub fn ResourceKey.create_registry_key(identifier: Identifier) -> ResourceKey {
+    ResourceKey.create_registry_key_with_root(ResourceKey.ROOT_REGISTRY_NAME, identifier)
+}
+
+// Java: isFor(ResourceKey<? extends Registry<?>> registry) -- compares this
+// key's registry name against the registry key's own identifier.
+pub fn ResourceKey.is_for(key: ResourceKey, registry: ResourceKey) -> bool {
+    key.registry_name == registry.identifier
+}
+
+pub fn ResourceKey.dependent(key: ResourceKey, registry_key: ResourceKey, suffix: str) -> ResourceKey fails { IdentifierError } {
+    // Java: create(registryKey, this.identifier.withSuffix(suffix)) -- the
+    // registry key contributes its own identifier as the new registry name.
+    ResourceKey.create(registry_key.identifier, Identifier.with_suffix(key.identifier, suffix)?)
+}
+
+pub fn ResourceKey.registry_key(key: ResourceKey) -> ResourceKey {
+    ResourceKey.create_registry_key(key.registry_name)
+}
+
+pub fn ResourceKey.to_string(key: ResourceKey) -> str {
+    "ResourceKey[${Identifier.to_string(key.registry_name)} / ${Identifier.to_string(key.identifier)}]"
+}
+
+// REGISTRY_STREAM_CODEC: Identifier.STREAM_CODEC mapped to/from the element
+// identifier; the wire carries no registry name upstream, so decode rebuilds
+// the key under the root registry name the way createRegistryKey would.
+pub fn resource_key_encode(key: ResourceKey, mut w: std.bytes.Writer) {
+    minecraft.util.utf8_string_encode(Identifier.to_string(key.identifier), 32767, mut w)
+}
+
+pub fn resource_key_decode(mut r: std.bytes.Reader) -> Option<ResourceKey> {
+    let s = match minecraft.util.utf8_string_decode(mut r, 32767) { .Some(s) => s, .None => return .None }
+    match Identifier.try_parse(s) {
+        .Some(id) => .Some(ResourceKey { registry_name: ResourceKey.ROOT_REGISTRY_NAME, identifier: id }),
+        .None => .None,
+    }
+}
+
+pub fn ResourceKey.stream_codec() -> minecraft.util.StreamCodec<ResourceKey> {
+    minecraft.util.StreamCodec.leaf(resource_key_encode, resource_key_decode)
+}

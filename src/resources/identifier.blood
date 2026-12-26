@@ -1,0 +1,206 @@
+
+namespace minecraft.resources
+
+// Port of net.minecraft.resources.Identifier (the 26.4 reference's name for
+// what older versions call ResourceLocation): the "namespace:path" key the
+// registries, component types and resource systems key on.
+//
+// Deviations from Java (all deliberate):
+// - The static CODEC / STREAM_CODEC / ERROR_INVALID fields become free
+//   functions. The com.mojang Codec framework is not ported (see the nbt
+//   module notes), so only the stream side exists, over
+//   minecraft.util's STRING_UTF8 codec like ByteBufCodecs.STRING_UTF8.
+// - Brigadier's StringReader read()/readNonEmpty() overloads are deferred
+//   with the command system; is_allowed_in_identifier is kept because the
+//   reader's greedy scan is its only other user.
+// - resolveAgainst(Path) is deferred with resource loading; toDebugFileName
+//   is ported (plain string replacement).
+// - Java char parameters are u32 code points here; every accepted character
+//   is ASCII, so UTF-16-vs-code-point iteration cannot diverge.
+// - The field is spelled r#namespace because `namespace` is a Blood keyword;
+//   Java calls it namespace with getNamespace()/getPath() accessors.
+// - Java hashCode is 31*namespace.hashCode+path.hashCode; Blood derives a
+//   structural hash instead. Equality is structural in both.
+
+@derive(Eq, Hash)
+pub struct Identifier {
+    pub r#namespace: str,
+    pub path: str,
+}
+
+// Java throws IdentifierException with "Non [a-z0-9_.-] character in
+// namespace of identifier: ns:path" / "Non [a-z0-9/._-] character in path of
+// location: ns:path". The variants stay message-free; the text lives here.
+pub enum IdentifierError {
+    InvalidNamespace,
+    InvalidPath,
+}
+
+pub const Identifier.NAMESPACE_SEPARATOR: str = ":"
+pub const Identifier.DEFAULT_NAMESPACE: str = "minecraft"
+pub const Identifier.REALMS_NAMESPACE: str = "realms"
+pub const Identifier.ALLOWED_NAMESPACE_CHARACTERS: str = "[a-z0-9_.-]"
+
+// Code points, as elsewhere in the port (window/input.blood uses 97-style
+// literals; Blood has no char literal): 'a'=97 'z'=122 '0'=48 '9'=57
+// '_'=95 '-'=45 '/'=47 '.'=46 ':'=58.
+pub fn Identifier.valid_path_char(c: u32) -> bool {
+    c == 95 || c == 45 || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 47 || c == 46
+}
+
+pub fn Identifier.valid_namespace_char(c: u32) -> bool {
+    c == 95 || c == 45 || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46
+}
+
+pub fn Identifier.is_valid_path(path: str) -> bool {
+    for c in path.chars() {
+        if !Identifier.valid_path_char(c) { return false }
+    }
+    true
+}
+
+pub fn Identifier.is_valid_namespace(ns: str) -> bool {
+    if ns == ".." { return false }
+    for c in ns.chars() {
+        if !Identifier.valid_namespace_char(c) { return false }
+    }
+    true
+}
+
+pub fn Identifier.is_allowed_in_identifier(c: u32) -> bool {
+    (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || c == 95 || c == 58 || c == 47 || c == 46 || c == 45
+}
+
+// createUntrusted: validates both halves, failing like Java's asserts.
+pub fn Identifier.from_namespace_and_path(ns: str, path: str) -> Identifier fails { IdentifierError } {
+    if !Identifier.is_valid_namespace(ns) { fail IdentifierError.InvalidNamespace }
+    if !Identifier.is_valid_path(path) { fail IdentifierError.InvalidPath }
+    Identifier { r#namespace: ns.clone(), path: path.clone() }
+}
+
+pub fn Identifier.try_build(ns: str, path: str) -> Option<Identifier> {
+    if Identifier.is_valid_namespace(ns) && Identifier.is_valid_path(path) {
+        .Some(Identifier { r#namespace: ns.clone(), path: path.clone() })
+    } else {
+        .None
+    }
+}
+
+pub fn Identifier.with_default_namespace(path: str) -> Identifier fails { IdentifierError } {
+    if !Identifier.is_valid_path(path) { fail IdentifierError.InvalidPath }
+    Identifier { r#namespace: Identifier.DEFAULT_NAMESPACE, path: path.clone() }
+}
+
+pub fn Identifier.parse(identifier: str) -> Identifier fails { IdentifierError } {
+    Identifier.by_separator(identifier, Identifier.NAMESPACE_SEPARATOR)?
+}
+
+pub fn Identifier.try_parse(identifier: str) -> Option<Identifier> {
+    Identifier.try_by_separator(identifier, Identifier.NAMESPACE_SEPARATOR)
+}
+
+pub fn Identifier.by_separator(identifier: str, separator: str) -> Identifier fails { IdentifierError } {
+    if !identifier.contains(separator) {
+        return Identifier.with_default_namespace(identifier)?
+    }
+    let sep_idx = identifier.find(separator) ?? 0
+    let path = identifier[sep_idx + separator.len() .. identifier.len()].clone()
+    if sep_idx == 0 {
+        return Identifier.with_default_namespace(path)?
+    }
+    let ns = identifier[0 .. sep_idx].clone()
+    Identifier.from_namespace_and_path(ns, path)?
+}
+
+pub fn Identifier.try_by_separator(identifier: str, separator: str) -> Option<Identifier> {
+    if !identifier.contains(separator) {
+        return if Identifier.is_valid_path(identifier) {
+            .Some(Identifier { r#namespace: Identifier.DEFAULT_NAMESPACE, path: identifier.clone() })
+        } else {
+            .None
+        }
+    }
+    let sep_idx = identifier.find(separator) ?? 0
+    let path = identifier[sep_idx + separator.len() .. identifier.len()].clone()
+    if !Identifier.is_valid_path(path) { return .None }
+    if sep_idx == 0 {
+        return .Some(Identifier { r#namespace: Identifier.DEFAULT_NAMESPACE, path })
+    }
+    let ns = identifier[0 .. sep_idx].clone()
+    if !Identifier.is_valid_namespace(ns) { return .None }
+    .Some(Identifier { r#namespace: ns.clone(), path: path.clone() })
+}
+
+pub fn Identifier.with_path(id: Identifier, new_path: str) -> Identifier fails { IdentifierError } {
+    Identifier.from_namespace_and_path(id.r#namespace, new_path)?
+}
+
+// str has no `+`; interpolation builds the prefixed/suffixed path.
+fn with_prefix_str(prefix: str, path: str) -> str { "$prefix$path" }
+
+fn with_suffix_str(path: str, suffix: str) -> str { "$path$suffix" }
+
+pub fn Identifier.with_prefix(id: Identifier, prefix: str) -> Identifier fails { IdentifierError } {
+    let new_path = with_prefix_str(prefix, id.path)
+    Identifier.with_path(id, new_path)?
+}
+
+pub fn Identifier.with_suffix(id: Identifier, suffix: str) -> Identifier fails { IdentifierError } {
+    let new_path = with_suffix_str(id.path, suffix)
+    Identifier.with_path(id, new_path)?
+}
+
+pub fn Identifier.to_string(id: Identifier) -> str { "${id.r#namespace}:${id.path}" }
+
+// Java's String.compareTo is UTF-16 lexicographic; identifiers are ASCII
+// (valid_path_char/valid_namespace_char), so code-point order agrees.
+pub fn Identifier.compare(a: Identifier, b: Identifier) -> std.Ordering {
+    let by_path = std.Ord.cmp(a.path, b.path)
+    match by_path {
+        .Equal => std.Ord.cmp(a.r#namespace, b.r#namespace),
+        _ => by_path,
+    }
+}
+
+pub fn Identifier.to_language_key(id: Identifier) -> str { "${id.r#namespace}.${id.path}" }
+
+pub fn Identifier.to_short_language_key(id: Identifier) -> str {
+    if id.r#namespace == Identifier.DEFAULT_NAMESPACE { id.path } else { Identifier.to_language_key(id) }
+}
+
+pub fn Identifier.to_short_string(id: Identifier) -> str {
+    if id.r#namespace == Identifier.DEFAULT_NAMESPACE { id.path } else { Identifier.to_string(id) }
+}
+
+pub fn Identifier.to_debug_filename(id: Identifier) -> str {
+    Identifier.to_string(id).replace("/", "_").replace(":", "_")
+}
+
+// -- wire form: ByteBufCodecs.STRING_UTF8.map(Identifier::parse, Identifier::toString)
+// Java's map rethrows IdentifierException on a bad string; the total port
+// decodes to .None instead (the buffer codecs here never throw).
+
+pub fn identifier_encode(id: Identifier, mut w: std.bytes.Writer) {
+    minecraft.util.utf8_string_encode(Identifier.to_string(id), 32767, mut w)
+}
+
+pub fn identifier_decode(mut r: std.bytes.Reader) -> Option<Identifier> {
+    let s = match minecraft.util.utf8_string_decode(mut r, 32767) { .Some(s) => s, .None => return .None }
+    Identifier.try_parse(s)
+}
+
+pub fn Identifier.stream_codec() -> minecraft.util.StreamCodec<Identifier> {
+    minecraft.util.StreamCodec.leaf(identifier_encode, identifier_decode)
+}
+
+// NBT form: Java's Identifier.CODEC stores the SNBT string "ns:path".
+pub fn Identifier.to_tag(id: Identifier) -> minecraft.nbt.Tag {
+    .String(Identifier.to_string(id))
+}
+
+pub fn Identifier.from_tag(move tag: minecraft.nbt.Tag) -> Option<Identifier> {
+    match tag {
+        minecraft.nbt.Tag.String(s) => Identifier.try_parse(s),
+        _ => .None,
+    }
+}

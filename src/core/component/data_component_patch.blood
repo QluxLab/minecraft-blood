@@ -1,0 +1,108 @@
+
+namespace minecraft.core.component
+
+// Port of net.minecraft.core.component.DataComponentPatch: per-type sets and
+// removals, where Java stores the Removed sentinel as the value. The port
+// stores Option<Tag> -- .None is the Removed sentinel -- keyed by network id
+// in a std.OrderedMap like DataComponentMap.
+//
+// get(prototype, type) follows Java's getFromPatchAndPrototype: a removed
+// entry yields nothing, an absent entry falls through to the prototype map,
+// a present entry decodes. apply_to reproduces the patch-over-base map
+// application. Java's Builder collapses to set/remove returning a new patch
+// (set needs V: std.Clone -- Java's T is a reference).
+//
+// Deferred: CODEC/PatchKey (the "!"-prefixed string form needs the component
+// registry lookup and the Codec framework) and both stream codecs (the
+// positive/negative varint counts plus per-type wire values need type-erased
+// wire adapters the port does not have yet). Java's toString is dropped with
+// the codec layer; SplitResult's Set<type> becomes a Vec of network ids.
+
+@derive(Eq)
+pub struct DataComponentPatch {
+    priv entries: std.OrderedMap<u32, Option<minecraft.nbt.Tag>>,
+}
+
+pub fn DataComponentPatch.empty() -> DataComponentPatch {
+    DataComponentPatch { entries: std.OrderedMap.new() }
+}
+
+pub fn DataComponentPatch.set<V: std.Clone>(patch: DataComponentPatch, ty: DataComponentType<V>, value: V) -> DataComponentPatch {
+    let entries = patch.entries.clone()
+    entries.insert(ty.network_id, .Some(enc_of(ty, value)))
+    DataComponentPatch { entries }
+}
+
+pub fn DataComponentPatch.remove<V: std.Clone>(patch: DataComponentPatch, ty: DataComponentType<V>) -> DataComponentPatch {
+    let entries = patch.entries.clone()
+    entries.insert(ty.network_id, .None)
+    DataComponentPatch { entries }
+}
+
+pub fn DataComponentPatch.has<V: std.Clone>(patch: DataComponentPatch, ty: DataComponentType<V>) -> bool {
+    patch.entries.contains(ty.network_id)
+}
+
+pub fn DataComponentPatch.is_removed<V: std.Clone>(patch: DataComponentPatch, ty: DataComponentType<V>) -> bool {
+    match patch.entries.get_cloned(ty.network_id) {
+        .Some(.None) => true,
+        _ => false,
+    }
+}
+
+pub fn DataComponentPatch.size(patch: DataComponentPatch) -> u64 { patch.entries.len() }
+
+pub fn DataComponentPatch.is_empty(patch: DataComponentPatch) -> bool { patch.entries.is_empty() }
+
+pub fn DataComponentPatch.get<V: std.Clone>(patch: DataComponentPatch, prototype: DataComponentMap, ty: DataComponentType<V>) -> Option<V> {
+    let got = patch.entries.get_cloned(ty.network_id)
+    match got {
+        .Some(.None) => .None,
+        .Some(.Some(tag)) => {
+            let dec = ty.from_tag
+            dec(move tag)
+        }
+        .None => DataComponentMap.get_typed(prototype, ty),
+    }
+}
+
+pub fn DataComponentPatch.forget(patch: DataComponentPatch, drop: fn(u32) -> bool) -> DataComponentPatch {
+    if patch.entries.is_empty() { return patch.clone() }
+    let entries = patch.entries.clone()
+    for (id, _) in patch.entries.entries() {
+        if drop(id) { entries.remove(id) }
+    }
+    DataComponentPatch { entries }
+}
+
+pub struct DataComponentPatch.SplitResult {
+    pub added: DataComponentMap,
+    pub removed: Vec<u32>,
+}
+
+pub fn DataComponentPatch.split(patch: DataComponentPatch) -> DataComponentPatch.SplitResult {
+    let added = DataComponentMap.empty()
+    let removed = Vec.new()
+    for (id, maybe) in patch.entries.entries() {
+        match maybe {
+            .Some(tag) => added.entries.insert(id, tag.clone()),
+            .None => removed.push(id),
+        }
+    }
+    DataComponentPatch.SplitResult { added, removed }
+}
+
+pub fn DataComponentPatch.apply_to(patch: DataComponentPatch, map: DataComponentMap) -> DataComponentMap {
+    let entries = map.entries.clone()
+    for (id, maybe) in patch.entries.entries() {
+        match maybe {
+            .Some(tag) => entries.insert(id, tag.clone()),
+            .None => { entries.remove(id) }
+        }
+    }
+    DataComponentMap { entries }
+}
+
+pub fn DataComponentPatch.entry_pairs(patch: DataComponentPatch) -> Vec<(u32, Option<minecraft.nbt.Tag>)> {
+    patch.entries.entries()
+}

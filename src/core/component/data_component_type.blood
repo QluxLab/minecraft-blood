@@ -1,0 +1,48 @@
+
+namespace minecraft.core.component
+
+// Port of net.minecraft.core.component.DataComponentType. Java is an
+// interface whose implementations carry a nullable Codec (null = transient),
+// a StreamCodec and ignoreSwapAnimation; the network id is not stored on the
+// type at all -- it comes from registration order in
+// BuiltInRegistries.DATA_COMPONENT_TYPE.
+//
+// The Codec framework is not ported, so Java's codec() becomes a pair of
+// named functions: to_tag encodes the value for storage and from_tag decodes
+// and validates it (validation lives in from_tag, mirroring how a codec's
+// decode reports errors). `transient` mirrors codec() == null; nothing in
+// the ported subset reads it yet, because persistence filtering lives with
+// the Codec framework. Java's cacheEncoding is a performance-only codec
+// wrapper and is dropped.
+//
+// Java builds types through DataComponentType.Builder
+// (persistent/networkSynchronized/cacheEncoding/ignoreSwapAnimation/build);
+// the port collapses that to direct struct construction in
+// data_components.blood, following the util/codec.blood StreamCodec.leaf
+// precedent. Java's toString delegates to the registry name; use
+// Identifier.to_string(name) for it.
+//
+// Equality: Java's SimpleType has no equals override (identity). The port
+// compares network_id fields directly -- DataComponentType cannot derive Eq
+// because fn fields are not comparable.
+//
+// Java's T is a reference with no clone requirement; the port's V is cloned
+// on the way into maps and out of fn-field calls, so V: std.Clone throughout.
+
+pub struct DataComponentType<V: std.Clone> {
+    pub name: minecraft.resources.Identifier,
+    pub network_id: u32,
+    pub to_tag: fn(V) -> minecraft.nbt.Tag,
+    // move convention: a view-convention fn(Tag) call hands back a result
+    // that borrows the argument, and the decoded value would not outlive the
+    // match binding it came from. The callee taking ownership fixes that.
+    pub from_tag: fn(move minecraft.nbt.Tag) -> Option<V>,
+    pub stream: minecraft.util.StreamCodec<V>,
+    pub ignore_swap_animation: bool,
+    pub transient: bool,
+}
+
+// Java: isTransient() { return this.codec() == null; }
+pub fn DataComponentType.is_transient<V: std.Clone>(ty: DataComponentType<V>) -> bool {
+    ty.transient
+}

@@ -41,3 +41,7 @@ are the primitives every other module builds on; tests run standalone.
     escapes use the braced form `\u{1F600}`.
 - Keep new primitives here only when more than one module needs them; module
   logic stays in its own module.
+
+- `unit.blood` ports `net.minecraft.util.Unit`: a field-less struct singleton
+  (`UNIT`) with the zero-byte stream codec and the empty-compound NBT form
+  (`Unit.to_tag`/`from_tag`) the data-component layer uses.

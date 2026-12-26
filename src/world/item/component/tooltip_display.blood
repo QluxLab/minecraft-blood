@@ -1,0 +1,144 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.TooltipDisplay. Java records
+// (splitLines, hideTooltip, SequencedSet<DataComponentType<?>> hiddenComponents).
+//
+// Hidden components are stored internally as network ids (Vec<u32>) -- the
+// port's fn fields cannot capture the DataComponents table -- but both wire
+// forms match Java: BOOL split_lines, BOOL hide_tooltip, then a collection
+// of varint ids (DataComponentType.STREAM_CODEC = registry entry ids). The
+// NBT form resolves ids back to component-name strings at encode time
+// (Java: DataComponentType.CODEC = BuiltInRegistries.DATA_COMPONENT_TYPE.
+// byNameCodec) and parses names back to ids at decode time, so the SNBT form
+// matches vanilla too. This file calls back into minecraft.core.component
+// (verified: cyclic namespace references link; table() only builds fn
+// references, so there is no runtime recursion). An id with no ported entry
+// is skipped on encode (unreachable via with_hidden, which only accepts
+// table types); an unparseable or unknown name fails the whole component
+// with .None, where Java's DataResult errors.
+//
+// Java's DEFAULT constant becomes default() (a const cannot call Vec.new()).
+
+@derive(Eq)
+pub struct TooltipDisplay {
+    pub split_lines: bool,
+    pub hide_tooltip: bool,
+    pub hidden: Vec<u32>,
+}
+
+pub fn TooltipDisplay.default() -> TooltipDisplay {
+    TooltipDisplay { split_lines: true, hide_tooltip: false, hidden: Vec.new() }
+}
+
+// Java's withHidden(component, hidden): Set add/remove, no-op when already
+// in the wanted state. The port keeps insertion order (Vec) and skips a
+// duplicate add, matching SequencedSet semantics.
+pub fn TooltipDisplay.with_hidden<V: std.Clone>(td: TooltipDisplay, ty: minecraft.core.component.DataComponentType<V>, hidden: bool) -> TooltipDisplay {
+    let contains = td.hidden.contains(ty.network_id)
+    if contains == hidden {
+        td.clone()
+    } else if hidden {
+        let ids = td.hidden.clone()
+        ids.push(ty.network_id)
+        TooltipDisplay { split_lines: td.split_lines, hide_tooltip: td.hide_tooltip, hidden: ids }
+    } else {
+        let kept = Vec.new()
+        for id in td.hidden {
+            if id != ty.network_id { kept.push(id) }
+        }
+        TooltipDisplay { split_lines: td.split_lines, hide_tooltip: td.hide_tooltip, hidden: kept }
+    }
+}
+
+pub fn TooltipDisplay.shows<V: std.Clone>(td: TooltipDisplay, ty: minecraft.core.component.DataComponentType<V>) -> bool {
+    !td.hide_tooltip && !td.hidden.contains(ty.network_id)
+}
+
+pub fn TooltipDisplay.to_tag(td: TooltipDisplay) -> minecraft.nbt.Tag {
+    let table = minecraft.core.component.DataComponents.table()
+    let names: Vec<minecraft.nbt.Tag> = Vec.new()
+    for id in td.hidden {
+        match minecraft.core.component.DataComponents.entry(table, id) {
+            .Some(e) => names.push(.String(minecraft.resources.Identifier.to_string(e.name))),
+            .None => (),
+        }
+    }
+    let comp: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    comp.insert("split_lines", .Byte(if td.split_lines { 1 } else { 0 }))
+    comp.insert("hide_tooltip", .Byte(if td.hide_tooltip { 1 } else { 0 }))
+    comp.insert("hidden_components", .List(names))
+    .Compound(comp)
+}
+
+pub fn TooltipDisplay.from_tag(move tag: minecraft.nbt.Tag) -> Option<TooltipDisplay> {
+    match tag {
+        minecraft.nbt.Tag.Compound(c) => {
+            let split_lines = match c.get_cloned("split_lines") {
+                .Some(.Byte(b)) => b != 0,
+                .Some(_) => return .None,
+                .None => true,
+            }
+            let hide_tooltip = match c.get_cloned("hide_tooltip") {
+                .Some(.Byte(b)) => b != 0,
+                .Some(_) => return .None,
+                .None => false,
+            }
+            let table = minecraft.core.component.DataComponents.table()
+            let hidden = match c.get_cloned("hidden_components") {
+                .Some(.List(items)) => {
+                    let out = Vec.new()
+                    for item in items {
+                        match item {
+                            minecraft.nbt.Tag.String(s) => {
+                                let parsed = match minecraft.resources.Identifier.try_parse(s) {
+                                    .Some(v) => v,
+                                    .None => return .None,
+                                }
+                                let nid = match minecraft.core.component.DataComponents.by_name(table, parsed) {
+                                    .Some(v) => v,
+                                    .None => return .None,
+                                }
+                                out.push(nid)
+                            }
+                            _ => return .None,
+                        }
+                    }
+                    out
+                }
+                .Some(_) => return .None,
+                .None => Vec.new(),
+            }
+            .Some(TooltipDisplay { split_lines, hide_tooltip, hidden })
+        }
+        _ => .None,
+    }
+}
+
+pub fn tooltip_display_encode(td: TooltipDisplay, mut w: std.bytes.Writer) {
+    minecraft.util.bool_encode(td.split_lines, mut w)
+    minecraft.util.bool_encode(td.hide_tooltip, mut w)
+    minecraft.util.write_var_int(td.hidden.len().to_i32(), mut w)
+    for id in td.hidden { minecraft.util.write_var_int(id.to_i32(), mut w) }
+}
+
+pub fn tooltip_display_decode(mut r: std.bytes.Reader) -> Option<TooltipDisplay> {
+    let split_lines = match minecraft.util.bool_decode(mut r) { .Some(v) => v, .None => return .None }
+    let hide_tooltip = match minecraft.util.bool_decode(mut r) { .Some(v) => v, .None => return .None }
+    let n = match minecraft.util.read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if n < 0 { return .None }
+    let hidden = Vec.new()
+    let i = 0
+    while i < n {
+        match minecraft.util.read_var_int(mut r) {
+            .Some(v) => hidden.push(v.to_u32()),
+            .None => return .None,
+        }
+        i += 1
+    }
+    .Some(TooltipDisplay { split_lines, hide_tooltip, hidden })
+}
+
+pub fn TooltipDisplay.stream_codec() -> minecraft.util.StreamCodec<TooltipDisplay> {
+    minecraft.util.StreamCodec.leaf(tooltip_display_encode, tooltip_display_decode)
+}

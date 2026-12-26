@@ -1,0 +1,74 @@
+
+namespace minecraft.world.item
+
+// Port of net.minecraft.world.item.SwingAnimationType (top-level in
+// net.minecraft.world.item, not a nested component class). StringRepresentable
+// name-codec for SNBT, id-based enum stream codec for the wire; byName keeps
+// no default parameter.
+
+@derive(Eq)
+pub enum SwingAnimationType {
+    None,
+    Whack,
+    Stab,
+}
+
+pub fn SwingAnimationType.id(t: SwingAnimationType) -> i32 {
+    match t {
+        .None => 0,
+        .Whack => 1,
+        .Stab => 2,
+    }
+}
+
+pub fn SwingAnimationType.serialized_name(t: SwingAnimationType) -> str {
+    match t {
+        .None => "none",
+        .Whack => "whack",
+        .Stab => "stab",
+    }
+}
+
+pub fn SwingAnimationType.by_id(id: i32) -> Option<SwingAnimationType> {
+    match id {
+        0 => .Some(.None),
+        1 => .Some(.Whack),
+        2 => .Some(.Stab),
+        _ => .None,
+    }
+}
+
+pub fn SwingAnimationType.by_name(name: str) -> Option<SwingAnimationType> {
+    match name {
+        "none" => .Some(.None),
+        "whack" => .Some(.Whack),
+        "stab" => .Some(.Stab),
+        _ => .None,
+    }
+}
+
+pub fn SwingAnimationType.to_tag(t: SwingAnimationType) -> minecraft.nbt.Tag {
+    .String(SwingAnimationType.serialized_name(t))
+}
+
+pub fn SwingAnimationType.from_tag(move tag: minecraft.nbt.Tag) -> Option<SwingAnimationType> {
+    match tag {
+        minecraft.nbt.Tag.String(s) => SwingAnimationType.by_name(s),
+        _ => .None,
+    }
+}
+
+pub fn swing_animation_type_encode(t: SwingAnimationType, mut w: std.bytes.Writer) {
+    minecraft.util.write_var_int(SwingAnimationType.id(t), mut w)
+}
+
+pub fn swing_animation_type_decode(mut r: std.bytes.Reader) -> Option<SwingAnimationType> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(id) => SwingAnimationType.by_id(id),
+        .None => .None,
+    }
+}
+
+pub fn SwingAnimationType.stream_codec() -> minecraft.util.StreamCodec<SwingAnimationType> {
+    minecraft.util.StreamCodec.leaf(swing_animation_type_encode, swing_animation_type_decode)
+}

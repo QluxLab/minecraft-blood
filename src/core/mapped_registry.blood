@@ -1,0 +1,269 @@
+
+namespace minecraft.core
+
+// Port of net.minecraft.core.MappedRegistry -- the non-intrusive subset the
+// ported content needs (no IdMapper/network ids, no tag registry, no
+// createRegistrationLookup/HolderGetter, no intrusive holders).
+//
+// Deviations from Java (all deliberate):
+// - Single source of truth is by_id (Vec<HolderRef<V>>); by_key,
+//   by_location map key -> index, and to_id doubles as Java's byValue. Java
+//   keeps four parallel structures plus a live Reference per entry; the port
+//   stores snapshots in the maps and the live-ish state in by_id.
+// - register() binds the value immediately and returns a HolderRef snapshot
+//   where Java leaves the value unbound until freeze() (Java defers binding
+//   because intrusive holders pre-exist their registration and freeze catches
+//   dangling lookups). The ported subset has neither intrusive holders nor
+//   HolderGetter lookups, so the deferred state is unobservable except that
+//   holder.value() before freeze answers the value instead of failing.
+//   Re-fetch via get_by_key/get_by_id for the current snapshot.
+// - Java's register throws IllegalStateException; the port fails
+//   RegistryError with message-free variants.
+// - Java's freeze() binds values onto the live references in place; the port
+//   mutates by_id in place too, but freeze() returns () instead of the
+//   registry.
+// - Java's iterator/transform calls Holder.value() and throws on unbound
+//   holders; values() skips unbound ones instead.
+// - get_tag() always answers .None: tag loading (RegistryAccess, tag
+//   datagen, HolderLookup) is deferred, so no ported registry has tags yet.
+// - Java's registry toString is "Registry[key (lifecycle)]"; kept as-is.
+
+@derive(Eq)
+pub enum RegistryError {
+    Frozen,
+    DuplicateKey,
+    DuplicateValue,
+    UnboundValues(Vec<minecraft.resources.Identifier>),
+}
+
+pub struct MappedRegistry<V: std.Eq + std.Hash + std.Clone> {
+    pub key: minecraft.resources.ResourceKey,
+    pub by_id: Vec<HolderRef<V>>,
+    pub to_id: std.Map<V, u32>,
+    pub by_location: std.Map<minecraft.resources.Identifier, u32>,
+    pub by_key: std.Map<minecraft.resources.ResourceKey, u32>,
+    pub registration_infos: std.Map<minecraft.resources.ResourceKey, RegistrationInfo>,
+    pub registry_lifecycle: Lifecycle,
+    pub frozen: bool,
+}
+
+pub fn MappedRegistry.new<V: std.Eq + std.Hash + std.Clone>(key: minecraft.resources.ResourceKey, lifecycle: Lifecycle) -> MappedRegistry<V> {
+    MappedRegistry {
+        key: key.clone(),
+        by_id: Vec.new(),
+        to_id: std.Map.new(),
+        by_location: std.Map.new(),
+        by_key: std.Map.new(),
+        registration_infos: std.Map.new(),
+        registry_lifecycle: lifecycle.clone(),
+        frozen: false,
+    }
+}
+
+pub fn MappedRegistry.register<V: std.Eq + std.Hash + std.Clone>(
+    mut r: MappedRegistry<V>,
+    key: minecraft.resources.ResourceKey,
+    value: V,
+    info: RegistrationInfo,
+) -> HolderRef<V> fails { RegistryError } {
+    if r.frozen { fail RegistryError.Frozen }
+    if r.by_location.contains(key.identifier.clone()) { fail RegistryError.DuplicateKey }
+    if r.to_id.contains(value.clone()) { fail RegistryError.DuplicateValue }
+    let new_id = r.by_id.len().to_u32()
+    let holder = HolderRef {
+        owner: r.key.clone(),
+        key: .Some(key.clone()),
+        value: .Some(value.clone()),
+        tags: .None,
+        components: .None,
+    }
+    r.by_id.push(holder.clone())
+    r.to_id.insert(value.clone(), new_id)
+    r.by_location.insert(key.identifier.clone(), new_id)
+    r.by_key.insert(key.clone(), new_id)
+    r.registration_infos.insert(key.clone(), info.clone())
+    r.registry_lifecycle = Lifecycle.add(r.registry_lifecycle.clone(), info.lifecycle.clone())
+    holder
+}
+
+// Java: getKey(T) -> Optional<ResourceLocation>
+pub fn MappedRegistry.get_key<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, thing: V) -> Option<minecraft.resources.Identifier> {
+    match MappedRegistry.get_resource_key(r, thing) {
+        .Some(k) => .Some(k.identifier),
+        .None => .None,
+    }
+}
+
+pub fn MappedRegistry.get_resource_key<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, thing: V) -> Option<minecraft.resources.ResourceKey> {
+    match r.to_id.get_cloned(thing) {
+        .Some(id) => match r.by_id.get_cloned(id.to_u64()) {
+            .Some(h) => h.key.clone(),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+// Java's IdMapper-backed getId is deferred; -1 is the absent sentinel.
+pub fn MappedRegistry.get_id<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, thing: V) -> i32 {
+    match r.to_id.get_cloned(thing) {
+        .Some(id) => id.to_i32(),
+        .None => -1,
+    }
+}
+
+pub fn MappedRegistry.get_value_by_key<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, key: minecraft.resources.ResourceKey) -> Option<V> {
+    match r.by_key.get_cloned(key) {
+        .Some(id) => match r.by_id.get_cloned(id.to_u64()) {
+            .Some(h) => h.value.clone(),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn MappedRegistry.get_value_by_identifier<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, id: minecraft.resources.Identifier) -> Option<V> {
+    match r.by_location.get_cloned(id) {
+        .Some(idx) => match r.by_id.get_cloned(idx.to_u64()) {
+            .Some(h) => h.value.clone(),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn MappedRegistry.by_id<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, id: u32) -> Option<V> {
+    match r.by_id.get_cloned(id.to_u64()) {
+        .Some(h) => h.value.clone(),
+        .None => .None,
+    }
+}
+
+pub fn MappedRegistry.get_by_id<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, id: u32) -> Option<HolderRef<V>> {
+    r.by_id.get_cloned(id.to_u64())
+}
+
+pub fn MappedRegistry.get_by_identifier<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, id: minecraft.resources.Identifier) -> Option<HolderRef<V>> {
+    match r.by_location.get_cloned(id) {
+        .Some(idx) => r.by_id.get_cloned(idx.to_u64()),
+        .None => .None,
+    }
+}
+
+pub fn MappedRegistry.get_by_key<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, key: minecraft.resources.ResourceKey) -> Option<HolderRef<V>> {
+    match r.by_key.get_cloned(key) {
+        .Some(idx) => r.by_id.get_cloned(idx.to_u64()),
+        .None => .None,
+    }
+}
+
+pub fn MappedRegistry.get_any<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> Option<HolderRef<V>> {
+    if r.by_id.len() == 0 { .None } else { r.by_id.get_cloned(0) }
+}
+
+// Java: existingHolder != null ? existingHolder : Holder.direct(value) --
+// the direct holder carries DataComponentMap.EMPTY.
+pub fn MappedRegistry.wrap_as_holder<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, value: V) -> Holder<V> {
+    match r.to_id.get_cloned(value) {
+        .Some(id) => match r.by_id.get_cloned(id.to_u64()) {
+            .Some(h) => .Reference(h),
+            .None => Holder.direct(value.clone()),
+        },
+        .None => Holder.direct(value.clone()),
+    }
+}
+
+pub fn MappedRegistry.size<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> u64 {
+    r.by_key.len()
+}
+
+pub fn MappedRegistry.is_empty<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> bool {
+    r.by_key.len() == 0
+}
+
+pub fn MappedRegistry.contains_key_identifier<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, key: minecraft.resources.Identifier) -> bool {
+    r.by_location.contains(key)
+}
+
+pub fn MappedRegistry.contains_key_key<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, key: minecraft.resources.ResourceKey) -> bool {
+    r.by_key.contains(key.clone())
+}
+
+pub fn MappedRegistry.contains_value<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, value: V) -> bool {
+    r.to_id.contains(value)
+}
+
+pub fn MappedRegistry.registration_info<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>, element: minecraft.resources.ResourceKey) -> Option<RegistrationInfo> {
+    r.registration_infos.get_cloned(element)
+}
+
+pub fn MappedRegistry.registry_lifecycle_of<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> Lifecycle {
+    r.registry_lifecycle.clone()
+}
+
+// Java streams Holder::value over byId and throws on unbound holders; the
+// port skips unbound ones (they cannot occur through register()).
+pub fn MappedRegistry.values<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> Vec<V> {
+    let out = Vec.new()
+    for h in r.by_id {
+        match h.value {
+            .Some(v) => out.push(v.clone()),
+            .None => {}
+        }
+    }
+    out
+}
+
+// Java's keySet() is an unmodifiable Set view; the port clones the keys.
+pub fn MappedRegistry.key_set<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> Vec<minecraft.resources.Identifier> {
+    r.by_location.keys()
+}
+
+pub fn MappedRegistry.registry_key_set<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> Vec<minecraft.resources.ResourceKey> {
+    r.by_key.keys()
+}
+
+pub fn MappedRegistry.entry_set<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> Vec<(minecraft.resources.ResourceKey, V)> {
+    let out = Vec.new()
+    for k in r.by_key.keys() {
+        match MappedRegistry.get_value_by_key(r, k) {
+            .Some(v) => out.push((k.clone(), v)),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn MappedRegistry.list_elements<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> Vec<HolderRef<V>> {
+    r.by_id.clone()
+}
+
+// Tag loading is deferred; no ported registry carries tags yet.
+pub fn MappedRegistry.get_tag<V: std.Eq + std.Hash + std.Clone>(_r: MappedRegistry<V>, _tag: minecraft.tags.TagKey) -> Option<HolderSet<V>> {
+    .None
+}
+
+// Java binds values onto the live references, checks for unbound entries
+// (dangling getOrCreateHolderOrThrow lookups), freezes tags and the component
+// lookup, and refreshes tags in holders. Tag/lookup work is deferred, and
+// values are bound at register() here, so the port only flips the flag; the
+// unbound check is kept for structure but cannot fire through register().
+pub fn MappedRegistry.freeze<V: std.Eq + std.Hash + std.Clone>(mut r: MappedRegistry<V>) -> () fails { RegistryError } {
+    if r.frozen { return }
+    let unbound = Vec.new()
+    for h in r.by_id {
+        match h.value {
+            .None => match h.key {
+                .Some(k) => unbound.push(k.identifier.clone()),
+                .None => {}
+            },
+            .Some(_) => {}
+        }
+    }
+    if !unbound.is_empty() { fail RegistryError.UnboundValues(unbound) }
+    r.frozen = true
+}
+
+pub fn MappedRegistry.to_string<V: std.Eq + std.Hash + std.Clone>(r: MappedRegistry<V>) -> str {
+    "Registry[${minecraft.resources.Identifier.to_string(r.key.identifier)} (${Lifecycle.to_string(r.registry_lifecycle)})]"
+}

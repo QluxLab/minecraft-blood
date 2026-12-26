@@ -1,0 +1,56 @@
+
+namespace minecraft.tags
+
+// Port of net.minecraft.tags.TagKey: the registry key plus element location
+// that identifies a tag (e.g. the "block" registry's #minecraft:logs tag).
+//
+// Java's TagKey<T> phantom parameter is dropped (it only types the registry
+// value at compile time). Java interns keys through a weak interner; the
+// port compares structurally (derive(Eq)) like ResourceKey does.
+//
+// The Codec overloads (codec/hashedCodec) are deferred with the Codec
+// framework. The wire form carries only the element location, like
+// ResourceKey's REGISTRY_STREAM_CODEC; because the registry name is baked
+// into Java's per-registry codec and Blood's stored fn fields cannot capture
+// it, decode takes the registry key as an argument instead.
+
+@derive(Eq, Hash)
+pub struct TagKey {
+    pub registry: minecraft.resources.ResourceKey,
+    pub location: minecraft.resources.Identifier,
+}
+
+pub fn TagKey.create(registry: minecraft.resources.ResourceKey, location: minecraft.resources.Identifier) -> TagKey {
+    TagKey { registry: registry.clone(), location: location.clone() }
+}
+
+// Java compares the interned registry ResourceKeys by identity; the port
+// compares them structurally, which the interning made equivalent upstream.
+pub fn TagKey.is_for(key: TagKey, registry: minecraft.resources.ResourceKey) -> bool {
+    key.registry == registry
+}
+
+// Java's cast returns Optional<TagKey<E>> with a checked cast; the phantom
+// parameter is gone, so it is just the membership test.
+pub fn TagKey.cast(key: TagKey, registry: minecraft.resources.ResourceKey) -> Option<TagKey> {
+    if TagKey.is_for(key, registry) { .Some(key.clone()) } else { .None }
+}
+
+pub fn TagKey.to_string(key: TagKey) -> str {
+    "TagKey[${minecraft.resources.Identifier.to_string(key.registry.identifier)} / ${minecraft.resources.Identifier.to_string(key.location)}]"
+}
+
+// -- wire form: Identifier.STREAM_CODEC mapped over the location. Encode
+// writes the location only; decode rebuilds under the given registry key.
+
+pub fn tag_key_encode(key: TagKey, mut w: std.bytes.Writer) {
+    minecraft.util.utf8_string_encode(minecraft.resources.Identifier.to_string(key.location), 32767, mut w)
+}
+
+pub fn tag_key_decode(registry: minecraft.resources.ResourceKey, mut r: std.bytes.Reader) -> Option<TagKey> {
+    let s = match minecraft.util.utf8_string_decode(mut r, 32767) { .Some(s) => s, .None => return .None }
+    match minecraft.resources.Identifier.try_parse(s) {
+        .Some(id) => .Some(TagKey { registry: registry.clone(), location: id }),
+        .None => .None,
+    }
+}
