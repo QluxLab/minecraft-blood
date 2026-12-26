@@ -1,0 +1,131 @@
+namespace minecraft
+
+// Launch argument parsing: defaults, both option syntaxes, error cases.
+
+test "defaults without launcher options" {
+    let a = parse_launch_args(["--accessToken", "tok", "--version", "26.4"], 0)?
+    assert a.width == 854
+    assert a.height == 480
+    assert a.game_dir == "."
+    assert a.version_type == "release"
+    assert a.proxy_port == 8080
+    assert a.username == "Player0"
+    assert !a.demo
+    assert !a.fullscreen
+    assert a.leftover.is_empty()
+}
+
+test "username default uses the clock" {
+    let a = parse_launch_args(["--accessToken", "t", "--version", "v", "--username", "Alice"], 1234)?
+    assert a.username == "Alice"
+    let b = parse_launch_args(["--accessToken", "t", "--version", "v"], 4321)?
+    assert b.username == "Player321"
+}
+
+test "full launcher option set" {
+    let args = [
+        "--accessToken", "tok", "--version", "26.4", "--versionType", "snapshot",
+        "--username", "Steve", "--uuid", "0cc93a3258c64d2e9abc1234567890ab",
+        "--width", "1280", "--height", "720", "--fullscreen", "--demo",
+        "--gameDir", "/games/mc", "--assetsDir", "/assets", "--resourcePackDir", "/rps",
+        "--assetIndex", "39", "--proxyHost", "127.0.0.1", "--proxyPort", "1080",
+        "--proxyUser", "u", "--proxyPass", "p", "--graphicsBackend", "vulkan",
+        "--disableMultiplayer", "--disableChat", "--renderDebugLabels", "--vulkanValidation",
+        "--offlineDeveloperMode", "--xuid", "123", "--clientId", "cid",
+        "--quickPlayPath", "/tmp/qp.log",
+    ]
+    let a = parse_launch_args(args, 0)?
+    assert a.width == 1280
+    assert a.height == 720
+    assert a.fullscreen
+    assert a.demo
+    assert a.game_dir == "/games/mc"
+    assert a.assets_dir is .Some("/assets")
+    assert a.resource_pack_dir is .Some("/rps")
+    assert a.asset_index is .Some("39")
+    assert a.proxy_host is .Some("127.0.0.1")
+    assert a.proxy_port == 1080
+    assert a.proxy_user is .Some("u")
+    assert a.proxy_pass is .Some("p")
+    assert a.graphics_backend is .Some(.Vulkan)
+    assert a.disable_multiplayer
+    assert a.disable_chat
+    assert a.render_debug_labels
+    assert a.vulkan_validation
+    assert a.offline_developer_mode
+    assert a.xuid == "123"
+    assert a.client_id == "cid"
+    assert a.quick_play_path is .Some("/tmp/qp.log")
+    assert a.version_type == "snapshot"
+    assert a.uuid is .Some("0cc93a3258c64d2e9abc1234567890ab")
+}
+
+test "inline value syntax" {
+    let a = parse_launch_args(["--accessToken=t", "--version=26.4", "--width=640"], 0)?
+    assert a.access_token is .Some("t")
+    assert a.version is .Some("26.4")
+    assert a.width == 640
+}
+
+test "unknown options are tolerated, leftovers collected" {
+    let a = parse_launch_args(["--accessToken", "t", "--version", "v", "--whatever", "extra1", "extra2"], 0)?
+    assert a.leftover.len() == 2
+    assert a.leftover[0] == "extra1"
+    assert a.leftover[1] == "extra2"
+    assert a.access_token is .Some("t")
+    // An unknown option with an inline value is skipped, not an error.
+    let b = parse_launch_args(["--accessToken", "t", "--version", "v", "--whatever=x"], 0)?
+    assert b.leftover.is_empty()
+}
+
+test "missing required options" {
+    let r = try parse_launch_args(["--version", "26.4"], 0)
+    assert r.is_err()
+    let r2 = try parse_launch_args(["--accessToken", "t"], 0)
+    assert r2.is_err()
+    let r3 = try parse_launch_args([], 0)
+    assert r3.is_err()
+}
+
+test "missing value for an option" {
+    let r = try parse_launch_args(["--accessToken", "t", "--version", "v", "--width"], 0)
+    assert r.is_err()
+}
+
+test "bad values are rejected" {
+    let r = try parse_launch_args(["--accessToken", "t", "--version", "v", "--width", "abc"], 0)
+    assert r.is_err()
+    let r2 = try parse_launch_args(["--accessToken", "t", "--version", "v", "--width", "-5"], 0)
+    assert r2.is_err()
+    let r3 = try parse_launch_args(["--accessToken", "t", "--version", "v", "--graphicsBackend", "dx12"], 0)
+    assert r3.is_err()
+    let r4 = try parse_launch_args(["--accessToken", "t", "--version", "v", "--demo=yes"], 0)
+    assert r4.is_err()
+}
+
+test "quick play singleplayer optional argument" {
+    let a = parse_launch_args(["--accessToken", "t", "--version", "v", "--quickPlaySingleplayer", "myworld"], 0)?
+    assert a.quick_play_singleplayer is .Some(.Some("myworld"))
+    let b = parse_launch_args(["--accessToken", "t", "--version", "v", "--quickPlaySingleplayer"], 0)?
+    assert b.quick_play_singleplayer is .Some(.None)
+    let c = parse_launch_args(["--accessToken", "t", "--version", "v"], 0)?
+    assert c.quick_play_singleplayer is .None
+}
+
+test "only one quick play option" {
+    let r = try parse_launch_args(["--accessToken", "t", "--version", "v", "--quickPlaySingleplayer", "--quickPlayMultiplayer", "mc.example.com"], 0)
+    assert r.is_err()
+    let ok = parse_launch_args(["--accessToken", "t", "--version", "v", "--quickPlayMultiplayer", "mc.example.com"], 0)?
+    assert ok.quick_play_multiplayer is .Some("mc.example.com")
+}
+
+test "graphics backend spellings" {
+    let a = parse_launch_args(["--accessToken", "t", "--version", "v", "--graphicsBackend", "vulkan"], 0)?
+    assert a.graphics_backend is .Some(.Vulkan)
+    let b = parse_launch_args(["--accessToken", "t", "--version", "v", "--graphicsBackend", "VULKAN"], 0)?
+    assert b.graphics_backend is .Some(.Vulkan)
+    let c = parse_launch_args(["--accessToken", "t", "--version", "v", "--graphicsBackend", "opengl"], 0)?
+    assert c.graphics_backend is .Some(.OpenGL)
+    let d = parse_launch_args(["--accessToken", "t", "--version", "v", "--graphicsBackend", "default"], 0)?
+    assert d.graphics_backend is .Some(.Default)
+}

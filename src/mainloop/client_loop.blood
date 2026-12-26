@@ -1,0 +1,75 @@
+namespace minecraft
+
+// The client's main loop scheduling: the port of the control flow of
+// Minecraft.run and Minecraft.runTick. The loop drains game time through the
+// DeltaTimer and runs at most MAX_TICKS_PER_UPDATE ticks per frame (upstream
+// drops the excess, so a long stall cannot cascade). The window poll, world
+// tick, GUI update and render frame are not ported yet; bootstrap drives one
+// run_tick per presented frame and stops the loop when the window closes.
+
+pub const MAX_TICKS_PER_UPDATE: u64 = 10
+pub const TICKS_PER_SECOND: f32 = 20.0
+
+pub struct ClientLoop {
+    priv running: bool,
+    priv timer: DeltaTimer,
+    priv limiter: FramerateLimiter,
+    priv framerate_limit: u64,
+    priv ticks_run: u64,
+    priv frames_run: u64,
+}
+
+// now_ns seeds the timers; framerate_limit is display frames per second, 0
+// leaving pacing to vsync. Options are not ported yet, so bootstrap passes 0.
+pub fn ClientLoop.new(now_ns: u64, framerate_limit: u64) -> ClientLoop {
+    ClientLoop {
+        running: true,
+        timer: DeltaTimer.new(TICKS_PER_SECOND, now_ns / 1_000_000),
+        limiter: FramerateLimiter.new(now_ns),
+        framerate_limit,
+        ticks_run: 0,
+        frames_run: 0,
+    }
+}
+
+pub fn ClientLoop.stop(mut client: ClientLoop) {
+    client.running = false
+}
+
+pub fn ClientLoop.is_running(client: ClientLoop) -> bool {
+    client.running
+}
+
+pub fn ClientLoop.ticks_run(client: ClientLoop) -> u64 {
+    client.ticks_run
+}
+
+pub fn ClientLoop.frames_run(client: ClientLoop) -> u64 {
+    client.frames_run
+}
+
+// One frame of the main loop. advance_game_time false renders without
+// draining game time (upstream uses it while recovering). The pause state
+// and the frozen-state update track the GUI and the level; both stay inert
+// until those modules land.
+pub fn ClientLoop.run_tick(mut client: ClientLoop, now_ns: u64, advance_game_time: bool) needs { std.sys.Clock } {
+    let now_ms = now_ns / 1_000_000
+    let ticks_to_do = if advance_game_time { client.timer.advance_game_time(now_ms) } else { 0 }
+    // Scheduled packet processing and tasks run here (packetProcessor,
+    // runAllTasks upstream).
+    let ticks = std.num.min(MAX_TICKS_PER_UPDATE, ticks_to_do)
+    let i: u64 = 0
+    while i < ticks {
+        // The world tick arrives with the level port; a tick is counted for
+        // now.
+        client.ticks_run += 1
+        i += 1
+    }
+    // The render frame (surface update, GUI update, renderer extract and
+    // render) runs here.
+    client.timer.advance_real_time(now_ms)
+    if client.framerate_limit > 0 {
+        client.limiter.limit_display_fps(client.framerate_limit)
+    }
+    client.frames_run += 1
+}

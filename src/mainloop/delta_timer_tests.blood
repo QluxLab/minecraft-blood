@@ -1,0 +1,85 @@
+namespace minecraft
+
+// Fixed-timestep semantics: one tick per 50 ms, residual carry-over,
+// pause/frozen behaviour, stall clamping.
+
+test "one tick per 50 ms" {
+    let t = DeltaTimer.new(20.0, 0)
+    assert t.advance_game_time(49) == 0
+    assert t.advance_game_time(50) == 1
+    assert t.advance_game_time(100) == 1
+    assert t.advance_game_time(150) == 1
+}
+
+test "long frame drains several ticks and keeps the residual" {
+    let t = DeltaTimer.new(20.0, 0)
+    assert t.advance_game_time(120) == 2
+    // 20 ms of residual carries into the next frame.
+    assert t.advance_game_time(120) == 0
+    assert t.advance_game_time(140) == 0
+    assert t.advance_game_time(170) == 1
+}
+
+test "residual accumulates across frames" {
+    let t = DeltaTimer.new(20.0, 0)
+    assert t.advance_game_time(30) == 0
+    assert t.advance_game_time(60) == 1
+    assert t.advance_game_time(90) == 0
+    assert t.advance_game_time(120) == 1
+}
+
+test "pause banks the residual; ticks banked while paused are discarded on unpause" {
+    let t = DeltaTimer.new(20.0, 0)
+    assert t.advance_game_time(30) == 0
+    t.update_pause_state(true)
+    // The partial tick sees the residual frozen at the pause moment.
+    assert t.game_time_delta_partial_tick(false) == 0.6
+    // Game time keeps flowing while paused and whole ticks still drain.
+    assert t.advance_game_time(80) == 1
+    assert t.advance_game_time(110) == 1
+    t.update_pause_state(false)
+    // The residual is restored to the banked value, dropping what the
+    // paused frames accumulated.
+    assert t.game_time_delta_partial_tick(false) == 0.6
+}
+
+test "frozen game reports a full partial tick" {
+    let t = DeltaTimer.new(20.0, 0)
+    t.advance_game_time(25)
+    t.update_frozen_state(true)
+    assert t.game_time_delta_partial_tick(false) == 1.0
+    assert t.game_time_delta_partial_tick(true) == 0.5
+    t.update_frozen_state(false)
+    assert t.game_time_delta_partial_tick(false) == 0.5
+}
+
+test "realtime delta clamps after a stall" {
+    let t = DeltaTimer.new(20.0, 0)
+    t.advance_real_time(100)
+    assert t.realtime_delta_ticks() == 2.0
+    t.advance_real_time(100000)
+    assert t.realtime_delta_ticks() == 0.5
+}
+
+test "game time delta ticks reports the last step" {
+    let t = DeltaTimer.new(20.0, 0)
+    t.advance_game_time(100)
+    assert t.game_time_delta_ticks() == 2.0
+}
+
+test "realtime delta ignores time moving backwards" {
+    let t = DeltaTimer.new(20.0, 0)
+    t.advance_real_time(100)
+    assert t.realtime_delta_ticks() == 2.0
+    t.advance_real_time(50)
+    // Backwards counts as no time: the last delta stands.
+    assert t.realtime_delta_ticks() == 2.0
+    t.advance_real_time(150)
+    assert t.realtime_delta_ticks() == 1.0
+}
+
+test "time moving backwards counts as no time" {
+    let t = DeltaTimer.new(20.0, 100)
+    assert t.advance_game_time(50) == 0
+    assert t.advance_game_time(150) == 1
+}

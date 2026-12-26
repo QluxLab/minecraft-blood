@@ -1,0 +1,67 @@
+namespace minecraft
+
+// Display frame pacing: the port of Minecraft's FramerateLimiter. Sleeps
+// until one frame period has passed since the last call, tracking how far
+// the OS overshoots the sleep so later sleeps are shortened; the tail of
+// each frame is spin-waited. A limit of 0 means "no software pacing" (vsync
+// paces the frames instead) and returns immediately.
+//
+// Upstream keeps the last frame time in static state; the port keeps it in
+// the instance so a test can own one limiter.
+
+pub const OVERSHOOT_SMOOTHING: f64 = 0.1
+pub const MAX_CURRENT_OVERSHOOT_NS: u64 = 25_000_000
+pub const MAX_AVERAGE_OVERSHOOT_NS: u64 = 2_000_000
+pub const ONE_SECOND_IN_NANOSECONDS: u64 = 1_000_000_000
+pub const SPIN_SAFETY_BUFFER_NS: u64 = 500_000
+
+@derive(Copy)
+pub struct FramerateLimiter {
+    priv last_frame_ns: u64,
+    priv average_overshoot_ns: u64,
+    priv last_framerate_limit: u64,
+}
+
+pub fn FramerateLimiter.new(now_ns: u64) -> FramerateLimiter {
+    FramerateLimiter {
+        last_frame_ns: now_ns,
+        average_overshoot_ns: 0,
+        last_framerate_limit: 0,
+    }
+}
+
+pub fn FramerateLimiter.limit_display_fps(mut l: FramerateLimiter, framerate_limit: u64) needs { std.sys.Clock } {
+    if framerate_limit == 0 {
+        return
+    }
+    let target_per_frame = ONE_SECOND_IN_NANOSECONDS / framerate_limit
+    let target_ns = l.last_frame_ns + target_per_frame
+    if framerate_limit != l.last_framerate_limit {
+        l.average_overshoot_ns = 0
+        l.last_framerate_limit = framerate_limit
+    }
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= target_ns {
+            break
+        }
+        let remaining = target_ns - now
+        if remaining > l.average_overshoot_ns + SPIN_SAFETY_BUFFER_NS {
+            let expected_sleep = remaining - l.average_overshoot_ns - SPIN_SAFETY_BUFFER_NS
+            let sleep_start = std.sys.Clock.now()
+            std.sys.Clock.sleep(std.time.nanos(expected_sleep))
+            let sleep_duration = std.sys.Clock.now() - sleep_start
+            // An early wake counts as overshoot only when it actually slept
+            // longer than asked (the clock may not have moved).
+            if sleep_duration > expected_sleep {
+                let current_overshoot = sleep_duration - expected_sleep
+                if current_overshoot < MAX_CURRENT_OVERSHOOT_NS {
+                    let smoothed = (OVERSHOOT_SMOOTHING * current_overshoot.to_f64() + 0.9 * l.average_overshoot_ns.to_f64()).to_u64()
+                    l.average_overshoot_ns = std.num.min(smoothed, MAX_AVERAGE_OVERSHOOT_NS)
+                }
+            }
+        }
+        // Otherwise spin: re-read the clock until the deadline passes.
+    }
+    l.last_frame_ns = std.sys.Clock.now()
+}
