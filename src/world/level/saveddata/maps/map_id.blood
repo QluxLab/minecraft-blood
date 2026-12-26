@@ -1,0 +1,37 @@
+
+namespace minecraft.world.level.saveddata.maps
+
+// Port of net.minecraft.world.level.saveddata.maps.MapId. In 26.4 MapId is a
+// bare int record (the old target Identifier is gone): the codec is the plain
+// Codec.INT and the wire form a VAR_INT.
+
+@derive(Eq)
+pub struct MapId {
+    pub id: i32,
+}
+
+pub fn MapId.to_tag(m: MapId) -> minecraft.nbt.Tag {
+    .Int(m.id)
+}
+
+pub fn MapId.from_tag(move tag: minecraft.nbt.Tag) -> Option<MapId> {
+    match tag {
+        minecraft.nbt.Tag.Int(i) => .Some(MapId { id: i }),
+        _ => .None,
+    }
+}
+
+pub fn map_id_encode(m: MapId, mut w: std.bytes.Writer) {
+    minecraft.util.write_var_int(m.id, mut w)
+}
+
+pub fn map_id_decode(mut r: std.bytes.Reader) -> Option<MapId> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(id) => .Some(MapId { id }),
+        .None => .None,
+    }
+}
+
+pub fn MapId.stream_codec() -> minecraft.util.StreamCodec<MapId> {
+    minecraft.util.StreamCodec.leaf(map_id_encode, map_id_decode)
+}

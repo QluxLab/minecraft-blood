@@ -1,0 +1,67 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.SwingAnimation. Java's record
+// field is named `type`; that is a Blood keyword slot, so the field is
+// `animation_type` here. SNBT form: compound {type: string, duration: int}
+// with Java's defaults (whack / 6) for missing fields. Wire form: the enum
+// id varint plus VAR_INT duration. The duration's NON_NEGATIVE_INT codec
+// check lives in from_tag.
+
+@derive(Eq)
+pub struct SwingAnimation {
+    pub animation_type: minecraft.world.item.SwingAnimationType,
+    pub duration: i32,
+}
+
+pub const SwingAnimation.DEFAULT: SwingAnimation = SwingAnimation { animation_type: .Whack, duration: 6 }
+
+pub fn SwingAnimation.to_tag(a: SwingAnimation) -> minecraft.nbt.Tag {
+    let c: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    c.insert("type", minecraft.world.item.SwingAnimationType.to_tag(a.animation_type))
+    c.insert("duration", .Int(a.duration))
+    .Compound(c)
+}
+
+pub fn SwingAnimation.from_tag(move tag: minecraft.nbt.Tag) -> Option<SwingAnimation> {
+    match tag {
+        minecraft.nbt.Tag.Compound(c) => {
+            let atype: minecraft.world.item.SwingAnimationType = match c.get_cloned("type") {
+                .Some(t) => match minecraft.world.item.SwingAnimationType.from_tag(t) {
+                    .Some(v) => v,
+                    .None => return .None,
+                },
+                .None => .Whack,
+            }
+            let duration = match c.get_cloned("duration") {
+                .Some(.Int(d)) => { if d < 0 { return .None } else { d } }
+                .Some(_) => return .None,
+                .None => 6,
+            }
+            .Some(SwingAnimation { animation_type: atype, duration })
+        }
+        _ => .None,
+    }
+}
+
+pub fn swing_animation_encode(a: SwingAnimation, mut w: std.bytes.Writer) {
+    minecraft.world.item.swing_animation_type_encode(a.animation_type, mut w)
+    minecraft.util.write_var_int(a.duration, mut w)
+}
+
+pub fn swing_animation_decode(mut r: std.bytes.Reader) -> Option<SwingAnimation> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(id) => match minecraft.world.item.SwingAnimationType.by_id(id) {
+            .Some(atype) => match minecraft.util.read_var_int(mut r) {
+                .Some(duration) => .Some(SwingAnimation { animation_type: atype, duration }),
+                .None => .None,
+            },
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn SwingAnimation.stream_codec() -> minecraft.util.StreamCodec<SwingAnimation> {
+    minecraft.util.StreamCodec.leaf(swing_animation_encode, swing_animation_decode)
+}

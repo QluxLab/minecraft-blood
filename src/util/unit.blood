@@ -1,0 +1,35 @@
+
+namespace minecraft.util
+
+// Port of net.minecraft.util.Unit: the singleton value Java passes where a
+// type parameter needs a placeholder (map values, unit codecs). Blood has no
+// enums with instances and `()` is the discard type, so a field-less struct
+// is the equivalent. Java's default enum toString ("INSTANCE") is not ported;
+// the struct derives Eq/Hash for use as a map key like the enum does.
+
+@derive(Eq, Hash)
+pub struct Unit { }
+
+pub const UNIT: Unit = Unit { }
+
+// StreamCodec.unit(INSTANCE): reads and writes zero bytes.
+pub fn unit_encode(_value: Unit, mut _w: std.bytes.Writer) { }
+
+pub fn unit_decode(mut _r: std.bytes.Reader) -> Option<Unit> { .Some(UNIT) }
+
+pub fn Unit.stream_codec() -> StreamCodec<Unit> {
+    StreamCodec.leaf(unit_encode, unit_decode)
+}
+
+// NBT form: Java's Unit.CODEC is Codec.unit(), whose NBT encoding is an empty
+// compound (SNBT `unbreakable = {}`).
+pub fn Unit.to_tag(_value: Unit) -> minecraft.nbt.Tag {
+    .Compound(std.Map.new())
+}
+
+pub fn Unit.from_tag(move tag: minecraft.nbt.Tag) -> Option<Unit> {
+    match tag {
+        minecraft.nbt.Tag.Compound(_) => .Some(UNIT),
+        _ => .None,
+    }
+}

@@ -1,0 +1,173 @@
+
+namespace minecraft.core
+
+// Tests for lifecycle, registration_info, id_mapper, holder, holder_set and
+// mapped_registry. Conventions exercised here: `mut` at the call site for
+// functions whose parameter is `mut` (they mutate the caller's value in
+// place); `?? sentinel` for fails calls; annotated results for generic
+// fails calls; exhaustive catch arms for variant checks.
+
+priv fn reg_name(move path: str) -> minecraft.resources.Identifier {
+    minecraft.resources.Identifier { r#namespace: "minecraft", path }
+}
+
+priv fn empty_ref<V: std.Eq + std.Clone>(owner: minecraft.resources.ResourceKey) -> HolderRef<V> {
+    HolderRef { owner: owner.clone(), key: .None, value: .None, tags: .None, components: .None }
+}
+
+test "lifecycle: add keeps the least stable" {
+    assert Lifecycle.add(Lifecycle.Stable, Lifecycle.Stable) == Lifecycle.Stable
+    assert Lifecycle.add(Lifecycle.Stable, Lifecycle.Experimental) == Lifecycle.Experimental
+    assert Lifecycle.add(Lifecycle.Experimental, Lifecycle.Stable) == Lifecycle.Experimental
+    assert Lifecycle.to_string(Lifecycle.Experimental) == "experimental"
+    assert Lifecycle.to_string(Lifecycle.Stable) == "stable"
+}
+
+test "registration info: built_in is stable" {
+    assert RegistrationInfo.BUILT_IN.lifecycle == Lifecycle.Stable
+    assert RegistrationInfo.of(Lifecycle.Experimental).lifecycle == Lifecycle.Experimental
+}
+
+test "id mapper: add, get_id, by_id, contains, size" {
+    let m = IdMapper.new()
+    IdMapper.add(mut m, 42)
+    IdMapper.add(mut m, 7)
+    assert IdMapper.get_id(m, 42) == 0
+    assert IdMapper.get_id(m, 7) == 1
+    assert IdMapper.get_id(m, 99) == -1
+    let mapped: Option<i32> = IdMapper.by_id(m, 0)
+    assert mapped == .Some(42)
+    assert IdMapper.contains(m, 1)
+    assert IdMapper.size(m) == 2
+}
+
+test "holder: direct holder answers value and components" {
+    let h = Holder.direct(42)
+    assert Holder.is_bound(h)
+    let v: i32 = Holder.value(h) ?? -999
+    assert v == 42
+    assert Holder.kind(h) == HolderKind.Direct
+    assert Holder.unwrap_key(h) == .None
+    assert Holder.registered_name(h) == "[unregistered]"
+    assert Holder.tags(h).len() == 0
+    let comps = Holder.components(h) ?? minecraft.core.component.DataComponentMap.empty()
+    assert minecraft.core.component.DataComponentMap.size(comps) == 0
+}
+
+test "holder: standalone reference binds through the bind_* fns" {
+    let owner = minecraft.resources.ResourceKey.create(reg_name("test_registry"), minecraft.resources.ResourceKey.ROOT_REGISTRY_NAME)
+    let stone = minecraft.resources.ResourceKey.create(reg_name("test_registry"), reg_name("stone"))
+    let dirt = minecraft.resources.ResourceKey.create(reg_name("test_registry"), reg_name("dirt"))
+    let h: Holder<i32> = Holder.reference_standalone(owner.clone(), stone.clone())
+    assert !Holder.is_bound(h)
+    // unbound reference: value() and key() fail; the catch arms are exhaustive
+    let code: i32 = try {
+        let _v = Holder.value(h)?
+        0
+    } catch {
+        HolderError.UnboundValue => 1,
+        HolderError.UnboundKey | HolderError.ComponentsNotBound | HolderError.KeyChange => 2,
+    }
+    assert code == 1
+    let h2 = Holder.bind_value(h, 7)
+    assert Holder.is_bound(h2)
+    let v: i32 = Holder.value(h2) ?? -999
+    assert v == 7
+    // same key: no-op; different key: KeyChange failure leaves the holder alone
+    let h3 = Holder.bind_key(h2, stone.clone()) ?? h2.clone()
+    assert Holder.is_key(h3, stone.clone())
+    let h3b = Holder.bind_key(h3, dirt.clone()) ?? h3.clone()
+    assert Holder.is_key(h3b, stone.clone())
+    let tk = minecraft.tags.TagKey.create(owner, reg_name("test_tags"))
+    let h4 = Holder.bind_tags(h3, [tk.clone()])
+    assert Holder.is_tag(h4, tk.clone())
+    assert Holder.tags(h4).len() == 1
+    let h5 = Holder.bind_components(h4, minecraft.core.component.DataComponentMap.empty())
+    assert Holder.are_components_bound(h5)
+    assert Holder.can_serialize_in(h5, owner.clone())
+    assert !Holder.can_serialize_in(h5, dirt.clone())
+    assert Holder.is_identifier(h5, reg_name("stone"))
+    assert Holder.is_key(h5, stone.clone())
+    assert Holder.registered_name(h5) == "minecraft:stone"
+    assert Holder.is_holder(h5, h5.clone())
+}
+
+test "holder set: direct and named" {
+    let owner = minecraft.resources.ResourceKey.create(reg_name("test_registry"), minecraft.resources.ResourceKey.ROOT_REGISTRY_NAME)
+    let stone = minecraft.resources.ResourceKey.create(reg_name("test_registry"), reg_name("stone"))
+    let dirt_key = minecraft.resources.ResourceKey.create(reg_name("test_registry"), reg_name("dirt"))
+    let h1: Holder<i32> = Holder.reference_standalone(owner.clone(), stone.clone())
+    let h2: Holder<i32> = Holder.reference_standalone(owner.clone(), dirt_key.clone())
+    let tk = minecraft.tags.TagKey.create(owner, reg_name("test_set"))
+    let h1b = Holder.bind_value(h1, 1)
+    let h1c = Holder.bind_tags(h1b, [tk.clone()])
+    let h2b = Holder.bind_value(h2, 2)
+    let members: Vec<Holder<i32>> = [h1c.clone(), h2b.clone()]
+    let direct = HolderSet.direct(members)
+    assert HolderSet.size(direct) == 2
+    assert HolderSet.contains(direct, h1c.clone())
+    assert HolderSet.get(direct, 1) == .Some(h2b.clone())
+    assert HolderSet.unwrap_key(direct) == .None
+    let named: HolderSet<i32> = HolderSet.named_unbound(owner.clone(), tk.clone())
+    assert !HolderSet.is_bound(named)
+    assert HolderSet.size(named) == 0
+    let named2 = HolderSet.bind(named, [h1c.clone()])
+    assert HolderSet.is_bound(named2)
+    assert HolderSet.contains(named2, h1c.clone())
+    assert HolderSet.unwrap_key(named2) == .Some(tk.clone())
+    assert HolderSet.contents_list(named2).len() == 1
+    assert HolderSet.can_serialize_in(named2, owner.clone())
+}
+
+test "mapped registry: register, lookup, freeze" {
+    let reg_key = minecraft.resources.ResourceKey.create(reg_name("test_registry"), minecraft.resources.ResourceKey.ROOT_REGISTRY_NAME)
+    let stone = minecraft.resources.ResourceKey.create(reg_name("test_registry"), reg_name("stone"))
+    let dirt = minecraft.resources.ResourceKey.create(reg_name("test_registry"), reg_name("dirt"))
+    let grass = minecraft.resources.ResourceKey.create(reg_name("test_registry"), reg_name("grass"))
+    let r: MappedRegistry<i32> = MappedRegistry.new(reg_key.clone(), Lifecycle.Stable)
+    let h1 = MappedRegistry.register(mut r, stone.clone(), 1, RegistrationInfo.BUILT_IN)?
+    assert h1.key == .Some(stone.clone())
+    MappedRegistry.register(mut r, dirt.clone(), 2, RegistrationInfo.BUILT_IN)?
+    assert MappedRegistry.size(r) == 2
+    assert MappedRegistry.get_value_by_key(r, stone.clone()) == .Some(1)
+    assert MappedRegistry.get_value_by_identifier(r, reg_name("dirt")) == .Some(2)
+    assert MappedRegistry.get_id(r, 1) == 0
+    assert MappedRegistry.get_id(r, 99) == -1
+    assert MappedRegistry.contains_key_key(r, stone.clone())
+    assert !MappedRegistry.contains_key_identifier(r, reg_name("glowstone"))
+    assert MappedRegistry.contains_value(r, 2)
+    assert MappedRegistry.get_key(r, 2) == .Some(reg_name("dirt"))
+    let wrapped = MappedRegistry.wrap_as_holder(r, 1)
+    assert Holder.kind(wrapped) == HolderKind.Reference
+    let wv: i32 = Holder.value(wrapped) ?? -999
+    assert wv == 1
+    // duplicate key fails (sentinel keeps the failed registration out)
+    let dup = MappedRegistry.register(mut r, stone.clone(), 3, RegistrationInfo.BUILT_IN) ?? empty_ref(reg_key.clone())
+    assert dup.key == .None
+    let dup_v = MappedRegistry.register(mut r, grass.clone(), 1, RegistrationInfo.BUILT_IN) ?? empty_ref(reg_key.clone())
+    assert dup_v.key == .None
+    // registration info and views
+    assert MappedRegistry.registration_info(r, stone.clone()) == .Some(RegistrationInfo.BUILT_IN)
+    assert MappedRegistry.registry_lifecycle_of(r) == Lifecycle.Stable
+    let vals = MappedRegistry.values(r)
+    assert vals.len() == 2
+    assert vals.contains(1)
+    assert vals.contains(2)
+    assert MappedRegistry.entry_set(r).len() == 2
+    assert MappedRegistry.key_set(r).len() == 2
+    assert MappedRegistry.registry_key_set(r).len() == 2
+    assert MappedRegistry.list_elements(r).len() == 2
+    assert MappedRegistry.get_tag(r, minecraft.tags.TagKey.create(reg_key, reg_name("none"))) == .None
+    // freeze flips the flag; later registrations fail Frozen
+    MappedRegistry.freeze(mut r)?
+    let after = MappedRegistry.register(mut r, grass.clone(), 3, RegistrationInfo.BUILT_IN) ?? empty_ref(reg_key.clone())
+    assert after.key == .None
+}
+
+test "mapped registry: experimental info marks the registry experimental" {
+    let reg_key = minecraft.resources.ResourceKey.create(reg_name("exp_registry"), minecraft.resources.ResourceKey.ROOT_REGISTRY_NAME)
+    let stone = minecraft.resources.ResourceKey.create(reg_name("exp_registry"), reg_name("stone"))
+    let r: MappedRegistry<i32> = MappedRegistry.new(reg_key.clone(), Lifecycle.Stable)
+    MappedRegistry.register(mut r, stone.clone(), 1, RegistrationInfo.of(Lifecycle.Experimental))?
+    assert MappedRegistry.registry_lifecycle_of(r) == Lifecycle.Experimental
+}

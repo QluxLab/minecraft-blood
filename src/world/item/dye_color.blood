@@ -1,0 +1,140 @@
+
+namespace minecraft.world.item
+
+// Port of net.minecraft.world.item.DyeColor (the 16-variant enum; Java's
+// interface half that other enums implement is not ported -- nothing here
+// needs it). StringRepresentable name-codec for SNBT, id-based enum stream
+// codec for the wire. The texture-tint RGB tables used by DyedItemColor
+// .applyDyes live in the asset system and are deferred with it.
+
+@derive(Eq)
+pub enum DyeColor {
+    White,
+    Orange,
+    Magenta,
+    LightBlue,
+    Yellow,
+    Lime,
+    Pink,
+    Gray,
+    LightGray,
+    Cyan,
+    Purple,
+    Blue,
+    Brown,
+    Green,
+    Red,
+    Black,
+}
+
+pub fn DyeColor.id(c: DyeColor) -> i32 {
+    match c {
+        .White => 0,
+        .Orange => 1,
+        .Magenta => 2,
+        .LightBlue => 3,
+        .Yellow => 4,
+        .Lime => 5,
+        .Pink => 6,
+        .Gray => 7,
+        .LightGray => 8,
+        .Cyan => 9,
+        .Purple => 10,
+        .Blue => 11,
+        .Brown => 12,
+        .Green => 13,
+        .Red => 14,
+        .Black => 15,
+    }
+}
+
+pub fn DyeColor.serialized_name(c: DyeColor) -> str {
+    match c {
+        .White => "white",
+        .Orange => "orange",
+        .Magenta => "magenta",
+        .LightBlue => "light_blue",
+        .Yellow => "yellow",
+        .Lime => "lime",
+        .Pink => "pink",
+        .Gray => "gray",
+        .LightGray => "light_gray",
+        .Cyan => "cyan",
+        .Purple => "purple",
+        .Blue => "blue",
+        .Brown => "brown",
+        .Green => "green",
+        .Red => "red",
+        .Black => "black",
+    }
+}
+
+pub fn DyeColor.by_id(id: i32) -> Option<DyeColor> {
+    match id {
+        0 => .Some(.White),
+        1 => .Some(.Orange),
+        2 => .Some(.Magenta),
+        3 => .Some(.LightBlue),
+        4 => .Some(.Yellow),
+        5 => .Some(.Lime),
+        6 => .Some(.Pink),
+        7 => .Some(.Gray),
+        8 => .Some(.LightGray),
+        9 => .Some(.Cyan),
+        10 => .Some(.Purple),
+        11 => .Some(.Blue),
+        12 => .Some(.Brown),
+        13 => .Some(.Green),
+        14 => .Some(.Red),
+        15 => .Some(.Black),
+        _ => .None,
+    }
+}
+
+pub fn DyeColor.by_name(name: str) -> Option<DyeColor> {
+    match name {
+        "white" => .Some(.White),
+        "orange" => .Some(.Orange),
+        "magenta" => .Some(.Magenta),
+        "light_blue" => .Some(.LightBlue),
+        "yellow" => .Some(.Yellow),
+        "lime" => .Some(.Lime),
+        "pink" => .Some(.Pink),
+        "gray" => .Some(.Gray),
+        "light_gray" => .Some(.LightGray),
+        "cyan" => .Some(.Cyan),
+        "purple" => .Some(.Purple),
+        "blue" => .Some(.Blue),
+        "brown" => .Some(.Brown),
+        "green" => .Some(.Green),
+        "red" => .Some(.Red),
+        "black" => .Some(.Black),
+        _ => .None,
+    }
+}
+
+pub fn DyeColor.to_tag(c: DyeColor) -> minecraft.nbt.Tag {
+    .String(DyeColor.serialized_name(c))
+}
+
+pub fn DyeColor.from_tag(move tag: minecraft.nbt.Tag) -> Option<DyeColor> {
+    match tag {
+        minecraft.nbt.Tag.String(s) => DyeColor.by_name(s),
+        _ => .None,
+    }
+}
+
+pub fn dye_color_encode(c: DyeColor, mut w: std.bytes.Writer) {
+    minecraft.util.write_var_int(DyeColor.id(c), mut w)
+}
+
+pub fn dye_color_decode(mut r: std.bytes.Reader) -> Option<DyeColor> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(id) => DyeColor.by_id(id),
+        .None => .None,
+    }
+}
+
+pub fn DyeColor.stream_codec() -> minecraft.util.StreamCodec<DyeColor> {
+    minecraft.util.StreamCodec.leaf(dye_color_encode, dye_color_decode)
+}

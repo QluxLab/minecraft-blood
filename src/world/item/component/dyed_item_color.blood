@@ -1,0 +1,40 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.DyedItemColor. Java's codec is
+// the plain RGB_COLOR_CODEC (no range check), so the NBT form is a bare Int
+// and from_tag validates nothing. The applyDyes mixing helper needs the
+// texture-tint color tables and ARGB helpers and is deferred with them.
+
+@derive(Eq)
+pub struct DyedItemColor {
+    pub rgb: i32,
+}
+
+pub const DyedItemColor.LEATHER_COLOR: i32 = -6265536
+
+pub fn DyedItemColor.to_tag(c: DyedItemColor) -> minecraft.nbt.Tag {
+    .Int(c.rgb)
+}
+
+pub fn DyedItemColor.from_tag(move tag: minecraft.nbt.Tag) -> Option<DyedItemColor> {
+    match tag {
+        minecraft.nbt.Tag.Int(v) => .Some(DyedItemColor { rgb: v }),
+        _ => .None,
+    }
+}
+
+pub fn dyed_item_color_encode(c: DyedItemColor, mut w: std.bytes.Writer) {
+    minecraft.util.i32_encode(c.rgb, mut w)
+}
+
+pub fn dyed_item_color_decode(mut r: std.bytes.Reader) -> Option<DyedItemColor> {
+    match minecraft.util.i32_decode(mut r) {
+        .Some(v) => .Some(DyedItemColor { rgb: v }),
+        .None => .None,
+    }
+}
+
+pub fn DyedItemColor.stream_codec() -> minecraft.util.StreamCodec<DyedItemColor> {
+    minecraft.util.StreamCodec.leaf(dyed_item_color_encode, dyed_item_color_decode)
+}

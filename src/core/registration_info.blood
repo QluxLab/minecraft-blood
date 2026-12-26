@@ -1,0 +1,19 @@
+
+namespace minecraft.core
+
+// Port of net.minecraft.core.RegistrationInfo. Java's record is
+// (Optional<KnownPack> knownPackInfo, Lifecycle lifecycle); KnownPack belongs
+// to the pack system (server.packs.repository) and is deferred, and nothing
+// in the ported subset reads it, so the port keeps only the lifecycle half.
+
+@derive(Eq)
+pub struct RegistrationInfo {
+    pub lifecycle: Lifecycle,
+}
+
+// Java: new RegistrationInfo(Optional.empty(), Lifecycle.stable())
+pub const RegistrationInfo.BUILT_IN: RegistrationInfo = RegistrationInfo { lifecycle: Lifecycle.Stable }
+
+pub fn RegistrationInfo.of(lifecycle: Lifecycle) -> RegistrationInfo {
+    RegistrationInfo { lifecycle: lifecycle.clone() }
+}

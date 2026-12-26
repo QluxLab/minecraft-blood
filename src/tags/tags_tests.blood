@@ -1,0 +1,57 @@
+
+namespace minecraft.tags
+
+// TagKey behavior against the decompiled net/minecraft/tags/TagKey.java,
+// plus the Unit singleton's zero-byte wire form.
+
+test "tag key creation, checks and text" {
+    let block_reg = minecraft.resources.ResourceKey.create_registry_key(
+        minecraft.resources.Identifier.parse("minecraft:block")?
+    )
+    let logs = TagKey.create(block_reg, minecraft.resources.Identifier.parse("minecraft:logs")?)
+    assert TagKey.to_string(logs) == "TagKey[minecraft:block / minecraft:logs]"
+    assert TagKey.is_for(logs, block_reg)
+    assert !TagKey.is_for(logs, minecraft.resources.ResourceKey.create_registry_key(
+        minecraft.resources.Identifier.parse("minecraft:item")?
+    ))
+    assert TagKey.cast(logs, block_reg) == .Some(logs.clone())
+    assert TagKey.cast(logs, minecraft.resources.ResourceKey.create_registry_key(
+        minecraft.resources.Identifier.parse("minecraft:item")?
+    )) == .None
+    // structural equality stands in for Java's interning
+    assert logs == TagKey.create(block_reg, minecraft.resources.Identifier.parse("minecraft:logs")?)
+}
+
+test "tag key wire form round-trips under its registry" {
+    let block_reg = minecraft.resources.ResourceKey.create_registry_key(
+        minecraft.resources.Identifier.parse("minecraft:block")?
+    )
+    let key = TagKey.create(block_reg, minecraft.resources.Identifier.parse("mymod:rare_logs")?)
+    let w = std.bytes.Writer.new()
+    tag_key_encode(key, mut w)
+    let r = std.bytes.Reader.new(w.view_of())
+    let decoded = std.Option.get(tag_key_decode(block_reg, mut r))?
+    assert decoded == key
+    // a bad location string decodes to None
+    let w2 = std.bytes.Writer.new()
+    minecraft.util.utf8_string_encode("BAD ns", 32767, mut w2)
+    let r2 = std.bytes.Reader.new(w2.view_of())
+    assert tag_key_decode(block_reg, mut r2) == .None
+}
+
+test "unit is a zero-byte singleton" {
+    let w = std.bytes.Writer.new()
+    minecraft.util.unit_encode(minecraft.util.UNIT, mut w)
+    assert w.view_of().len() == 0
+    let r = std.bytes.Reader.new([])
+    assert minecraft.util.unit_decode(mut r) == .Some(minecraft.util.UNIT)
+    // distinct units are equal, like the enum singleton
+    assert minecraft.util.UNIT == minecraft.util.UNIT
+    let c = minecraft.util.Unit.stream_codec()
+    let e = c.encode
+    let w3 = std.bytes.Writer.new()
+    e(minecraft.util.UNIT, mut w3)
+    assert w3.view_of().len() == 0
+    let r3 = std.bytes.Reader.new([])
+    assert minecraft.util.unit_decode(mut r3) == .Some(minecraft.util.UNIT)
+}

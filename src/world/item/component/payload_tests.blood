@@ -1,0 +1,237 @@
+
+namespace minecraft.world.item.component
+
+// Tests for the ported component payloads: tag forms, wire forms and the
+// codec-rule validation that lives in from_tag/decode.
+
+test "rarity: names, ids, tags, wire" {
+    assert minecraft.world.item.Rarity.by_id(0) == .Some(minecraft.world.item.Rarity.Common)
+    assert minecraft.world.item.Rarity.by_id(3) == .Some(minecraft.world.item.Rarity.Epic)
+    assert minecraft.world.item.Rarity.by_id(4) == .None
+    assert minecraft.world.item.Rarity.serialized_name(minecraft.world.item.Rarity.Epic) == "epic"
+    assert minecraft.world.item.Rarity.by_name("uncommon") == .Some(minecraft.world.item.Rarity.Uncommon)
+    assert minecraft.world.item.Rarity.by_name("nope") == .None
+    assert minecraft.world.item.Rarity.to_tag(minecraft.world.item.Rarity.Rare) == .String("rare")
+    assert minecraft.world.item.Rarity.from_tag(.String("rare")) == .Some(minecraft.world.item.Rarity.Rare)
+    assert minecraft.world.item.Rarity.from_tag(.Int(2)) == .None
+    let w = std.bytes.Writer.new()
+    minecraft.world.item.rarity_encode(minecraft.world.item.Rarity.Epic, mut w)
+    assert w.view_of() == [0x03]
+    let r = std.bytes.Reader.new(w.view_of())
+    assert minecraft.world.item.rarity_decode(mut r) == .Some(minecraft.world.item.Rarity.Epic)
+}
+
+test "dye color: 16 variants round-trip" {
+    assert minecraft.world.item.DyeColor.by_id(15) == .Some(minecraft.world.item.DyeColor.Black)
+    assert minecraft.world.item.DyeColor.by_id(16) == .None
+    assert minecraft.world.item.DyeColor.serialized_name(minecraft.world.item.DyeColor.LightBlue) == "light_blue"
+    assert minecraft.world.item.DyeColor.by_name("light_gray") == .Some(minecraft.world.item.DyeColor.LightGray)
+    assert minecraft.world.item.DyeColor.to_tag(minecraft.world.item.DyeColor.Red) == .String("red")
+    assert minecraft.world.item.DyeColor.from_tag(.String("black")) == .Some(minecraft.world.item.DyeColor.Black)
+    let w = std.bytes.Writer.new()
+    minecraft.world.item.dye_color_encode(minecraft.world.item.DyeColor.Pink, mut w)
+    assert w.view_of() == [0x06]
+    let r = std.bytes.Reader.new(w.view_of())
+    assert minecraft.world.item.dye_color_decode(mut r) == .Some(minecraft.world.item.DyeColor.Pink)
+}
+
+test "swing animation type: names and ids" {
+    assert minecraft.world.item.SwingAnimationType.by_id(2) == .Some(minecraft.world.item.SwingAnimationType.Stab)
+    assert minecraft.world.item.SwingAnimationType.by_name("none") == .Some(minecraft.world.item.SwingAnimationType.None)
+    assert minecraft.world.item.SwingAnimationType.serialized_name(minecraft.world.item.SwingAnimationType.Whack) == "whack"
+    assert minecraft.world.item.SwingAnimationType.to_tag(minecraft.world.item.SwingAnimationType.None) == .String("none")
+    assert minecraft.world.item.SwingAnimationType.from_tag(.String("stab")) == .Some(minecraft.world.item.SwingAnimationType.Stab)
+    let w = std.bytes.Writer.new()
+    minecraft.world.item.swing_animation_type_encode(minecraft.world.item.SwingAnimationType.Stab, mut w)
+    assert w.view_of() == [0x02]
+    let r = std.bytes.Reader.new(w.view_of())
+    assert minecraft.world.item.swing_animation_type_decode(mut r) == .Some(minecraft.world.item.SwingAnimationType.Stab)
+}
+
+test "swing animation: defaults, tags, wire" {
+    let a = SwingAnimation.DEFAULT
+    assert a.animation_type == minecraft.world.item.SwingAnimationType.Whack
+    assert a.duration == 6
+    // missing fields take Java's defaults (whack / 6)
+    let empty_comp: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    assert SwingAnimation.from_tag(.Compound(empty_comp)) == .Some(SwingAnimation.DEFAULT)
+    assert SwingAnimation.from_tag(.Int(3)) == .None
+    let stab: SwingAnimation = SwingAnimation { animation_type: minecraft.world.item.SwingAnimationType.Stab, duration: 12 }
+    let back: Option<SwingAnimation> = SwingAnimation.from_tag(SwingAnimation.to_tag(stab))
+    assert back == .Some(stab.clone())
+    // negative duration is rejected (NON_NEGATIVE_INT)
+    let bad: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    bad.insert("duration", .Int(-1))
+    assert SwingAnimation.from_tag(.Compound(bad)) == .None
+    let w = std.bytes.Writer.new()
+    swing_animation_encode(stab, mut w)
+    assert w.view_of() == [0x02, 0x0C]
+    let r = std.bytes.Reader.new(w.view_of())
+    let got: Option<SwingAnimation> = swing_animation_decode(mut r)
+    assert got == .Some(stab.clone())
+}
+
+test "custom model data: lists round-trip" {
+    let c = CustomModelData { floats: [1.5, 2.5], flags: [true], strings: ["alpha"], colors: [7] }
+    let back: Option<CustomModelData> = CustomModelData.from_tag(CustomModelData.to_tag(c))
+    assert back == .Some(c.clone())
+    assert CustomModelData.get_float(c, 0) == .Some(1.5)
+    assert CustomModelData.get_float(c, 2) == .None
+    assert CustomModelData.get_string(c, 0) == .Some("alpha")
+    assert CustomModelData.get_color(c, 0) == .Some(7)
+    assert CustomModelData.get_boolean(c, 0) == .Some(true)
+    let e = CustomModelData.empty()
+    assert e.floats.len() == 0
+    // a wrong-typed list element is rejected
+    let bad_items: Vec<minecraft.nbt.Tag> = [.Int(1)]
+    let bad: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    bad.insert("floats", .List(bad_items))
+    assert CustomModelData.from_tag(.Compound(bad)) == .None
+    let w = std.bytes.Writer.new()
+    custom_model_data_encode(c, mut w)
+    let r = std.bytes.Reader.new(w.view_of())
+    let got: Option<CustomModelData> = custom_model_data_decode(mut r)
+    assert got == .Some(c.clone())
+}
+
+test "tooltip display: with_hidden/shows + round-trips" {
+    let td = TooltipDisplay.default()
+    assert td.split_lines
+    assert !td.hide_tooltip
+    assert td.hidden.len() == 0
+    let td2 = TooltipDisplay.with_hidden(td, minecraft.core.component.DataComponents.damage(), true)
+    assert td2.hidden.len() == 1
+    assert !TooltipDisplay.shows(td2, minecraft.core.component.DataComponents.damage())
+    assert TooltipDisplay.shows(td2, minecraft.core.component.DataComponents.max_stack_size())
+    // set semantics: adding again is a no-op, removing clears
+    let td3 = TooltipDisplay.with_hidden(td2, minecraft.core.component.DataComponents.damage(), true)
+    assert td3.hidden.len() == 1
+    let td4 = TooltipDisplay.with_hidden(td3, minecraft.core.component.DataComponents.damage(), false)
+    assert td4.hidden.len() == 0
+    let back: Option<TooltipDisplay> = TooltipDisplay.from_tag(TooltipDisplay.to_tag(td2))
+    assert back == .Some(td2.clone())
+    // NBT form: hidden components are name strings (vanilla byNameCodec form)
+    let t = TooltipDisplay.to_tag(td2)
+    let expected_names: Vec<minecraft.nbt.Tag> = [.String("minecraft:damage")]
+    let expected: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    expected.insert("split_lines", .Byte(1))
+    expected.insert("hide_tooltip", .Byte(0))
+    expected.insert("hidden_components", .List(expected_names))
+    assert t == .Compound(expected)
+    // a name the ported table does not know (custom_data exists in Java but
+    // is not ported) fails the whole component
+    let bad: Vec<minecraft.nbt.Tag> = [.String("minecraft:custom_data")]
+    let bad_comp: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    bad_comp.insert("hidden_components", .List(bad))
+    assert TooltipDisplay.from_tag(.Compound(bad_comp)) == .None
+    let w = std.bytes.Writer.new()
+    tooltip_display_encode(td2, mut w)
+    let r = std.bytes.Reader.new(w.view_of())
+    let got: Option<TooltipDisplay> = tooltip_display_decode(mut r)
+    assert got == .Some(td2.clone())
+}
+
+test "use cooldown: seconds validation, optional group, ticks" {
+    let c = UseCooldown.of(1.5)
+    assert UseCooldown.ticks(c) == 30
+    assert c.cooldown_group == .None
+    let g = minecraft.resources.Identifier { r#namespace: "minecraft", path: "chat" }
+    let c2 = UseCooldown { seconds: 0.25, cooldown_group: .Some(g.clone()) }
+    assert UseCooldown.ticks(c2) == 5
+    // POSITIVE_FLOAT: zero rejected; missing seconds rejected
+    let comp: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    comp.insert("seconds", .Float(0.0))
+    assert UseCooldown.from_tag(.Compound(comp)) == .None
+    let missing: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    assert UseCooldown.from_tag(.Compound(missing)) == .None
+    let comp2: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    comp2.insert("seconds", .Float(1.0))
+    comp2.insert("cooldown_group", .String("minecraft:chat"))
+    let got: Option<UseCooldown> = UseCooldown.from_tag(.Compound(comp2))
+    assert got == .Some(UseCooldown { seconds: 1.0, cooldown_group: .Some(g) })
+    let w = std.bytes.Writer.new()
+    use_cooldown_encode(c2, mut w)
+    let r = std.bytes.Reader.new(w.view_of())
+    let got2: Option<UseCooldown> = use_cooldown_decode(mut r)
+    assert got2 == .Some(c2.clone())
+    let w2 = std.bytes.Writer.new()
+    use_cooldown_encode(c, mut w2)
+    assert w2.view_of() == [0x3F, 0xC0, 0x00, 0x00, 0x00]
+    let r2 = std.bytes.Reader.new(w2.view_of())
+    let got3: Option<UseCooldown> = use_cooldown_decode(mut r2)
+    assert got3 == .Some(c.clone())
+}
+
+test "weapon: defaults and validation" {
+    let comp: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    let w_default: Option<Weapon> = Weapon.from_tag(.Compound(comp))
+    assert w_default == .Some(Weapon { item_damage_per_attack: 1, disable_blocking_for_seconds: 0.0 })
+    let comp2: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    comp2.insert("item_damage_per_attack", .Int(-1))
+    assert Weapon.from_tag(.Compound(comp2)) == .None
+    let weap = Weapon { item_damage_per_attack: 4, disable_blocking_for_seconds: 5.0 }
+    let back: Option<Weapon> = Weapon.from_tag(Weapon.to_tag(weap))
+    assert back == .Some(weap.clone())
+    let w = std.bytes.Writer.new()
+    weapon_encode(weap, mut w)
+    assert w.view_of() == [0x04, 0x40, 0xA0, 0x00, 0x00]
+    let r = std.bytes.Reader.new(w.view_of())
+    let got: Option<Weapon> = weapon_decode(mut r)
+    assert got == .Some(weap.clone())
+}
+
+test "dyed item color: int tag and wire" {
+    let c = DyedItemColor { rgb: -6265536 }
+    assert DyedItemColor.to_tag(c) == .Int(-6265536)
+    assert DyedItemColor.from_tag(.Int(-6265536)) == .Some(c.clone())
+    assert DyedItemColor.from_tag(.String("x")) == .None
+    assert DyedItemColor.LEATHER_COLOR == -6265536
+    let w = std.bytes.Writer.new()
+    dyed_item_color_encode(c, mut w)
+    assert w.view_of() == [0xFF, 0xA0, 0x65, 0x40]
+    let r = std.bytes.Reader.new(w.view_of())
+    let got: Option<DyedItemColor> = dyed_item_color_decode(mut r)
+    assert got == .Some(c.clone())
+}
+
+test "ominous bottle amplifier: bounds" {
+    let a = OminousBottleAmplifier { value: 2 }
+    assert OminousBottleAmplifier.to_tag(a) == .Int(2)
+    assert OminousBottleAmplifier.from_tag(.Int(4)) == .Some(OminousBottleAmplifier { value: 4 })
+    assert OminousBottleAmplifier.from_tag(.Int(5)) == .None
+    assert OminousBottleAmplifier.from_tag(.Int(-1)) == .None
+    let w = std.bytes.Writer.new()
+    ominous_bottle_amplifier_encode(a, mut w)
+    assert w.view_of() == [0x02]
+    let r = std.bytes.Reader.new(w.view_of())
+    let got: Option<OminousBottleAmplifier> = ominous_bottle_amplifier_decode(mut r)
+    assert got == .Some(a.clone())
+}
+
+test "map post processing + map id" {
+    assert MapPostProcessing.id(MapPostProcessing.Scale) == 1
+    assert MapPostProcessing.by_id(1) == .Some(MapPostProcessing.Scale)
+    assert MapPostProcessing.from_tag(.Int(0)) == .Some(MapPostProcessing.Lock)
+    let w = std.bytes.Writer.new()
+    map_post_processing_encode(MapPostProcessing.Scale, mut w)
+    assert w.view_of() == [0x01]
+    let r = std.bytes.Reader.new(w.view_of())
+    let got: Option<MapPostProcessing> = map_post_processing_decode(mut r)
+    assert got == .Some(MapPostProcessing.Scale)
+    let m = minecraft.world.level.saveddata.maps.MapId { id: 42 }
+    assert minecraft.world.level.saveddata.maps.MapId.to_tag(m) == .Int(42)
+    let back: Option<minecraft.world.level.saveddata.maps.MapId> = minecraft.world.level.saveddata.maps.MapId.from_tag(.Int(42))
+    assert back == .Some(m.clone())
+    let w2 = std.bytes.Writer.new()
+    minecraft.world.level.saveddata.maps.map_id_encode(m, mut w2)
+    let r2 = std.bytes.Reader.new(w2.view_of())
+    let got2: Option<minecraft.world.level.saveddata.maps.MapId> = minecraft.world.level.saveddata.maps.map_id_decode(mut r2)
+    assert got2 == .Some(m.clone())
+}
+
+test "unit nbt form is an empty compound" {
+    let t = minecraft.util.Unit.to_tag(minecraft.util.UNIT)
+    assert t == .Compound(std.Map.new())
+    assert minecraft.util.Unit.from_tag(t) == .Some(minecraft.util.UNIT)
+    assert minecraft.util.Unit.from_tag(.Int(1)) == .None
+}

@@ -1,0 +1,140 @@
+
+namespace minecraft.core.component
+
+// Tests for the component trio (DataComponentType/Map/Patch) and the
+// 36-type DataComponents table. Conventions: `?? sentinel` / `?` for fails
+// calls, annotated bindings for generic calls.
+
+priv fn mc_id(move path: str) -> minecraft.resources.Identifier {
+    minecraft.resources.Identifier { r#namespace: "minecraft", path }
+}
+
+test "component map: typed round-trips across payload kinds" {
+    let m = DataComponentMap.empty()
+    let m1 = DataComponentMap.with(m, DataComponents.max_stack_size(), 33)
+    assert DataComponentMap.get_typed(m1, DataComponents.max_stack_size()) == .Some(33)
+    let m2 = DataComponentMap.with(m1, DataComponents.unbreakable(), minecraft.util.UNIT)
+    let got_unit: Option<minecraft.util.Unit> = DataComponentMap.get_typed(m2, DataComponents.unbreakable())
+    assert got_unit == .Some(minecraft.util.UNIT)
+    let m3 = DataComponentMap.with(m2, DataComponents.rarity(), minecraft.world.item.Rarity.Rare)
+    assert DataComponentMap.get_typed(m3, DataComponents.rarity()) == .Some(minecraft.world.item.Rarity.Rare)
+    let m4 = DataComponentMap.with(m3, DataComponents.dye(), minecraft.world.item.DyeColor.Red)
+    assert DataComponentMap.get_typed(m4, DataComponents.dye()) == .Some(minecraft.world.item.DyeColor.Red)
+    let m5 = DataComponentMap.with(m4, DataComponents.item_model(), minecraft.resources.Identifier { r#namespace: "mymod", path: "widget" })
+    let got_id: Option<minecraft.resources.Identifier> = DataComponentMap.get_typed(m5, DataComponents.item_model())
+    assert got_id == .Some(minecraft.resources.Identifier { r#namespace: "mymod", path: "widget" })
+    let m6 = DataComponentMap.with(m5, DataComponents.damage(), 0)
+    assert DataComponentMap.get_typed(m6, DataComponents.damage()) == .Some(0)
+    let stab: minecraft.world.item.component.SwingAnimation = minecraft.world.item.component.SwingAnimation { animation_type: minecraft.world.item.SwingAnimationType.Stab, duration: 12 }
+    let m7 = DataComponentMap.with(m6, DataComponents.attack_animation(), stab.clone())
+    let got_sa: Option<minecraft.world.item.component.SwingAnimation> = DataComponentMap.get_typed(m7, DataComponents.attack_animation())
+    assert got_sa == .Some(stab)
+    let m8 = DataComponentMap.with(m7, DataComponents.map_id(), minecraft.world.level.saveddata.maps.MapId { id: 9 })
+    assert DataComponentMap.get_typed(m8, DataComponents.map_id()) == .Some(minecraft.world.level.saveddata.maps.MapId { id: 9 })
+    let m9 = DataComponentMap.with(m8, DataComponents.potion_duration_scale(), 0.5)
+    assert DataComponentMap.get_typed(m9, DataComponents.potion_duration_scale()) == .Some(0.5)
+    let m10 = DataComponentMap.with(m9, DataComponents.enchantment_glint_override(), true)
+    assert DataComponentMap.get_typed(m10, DataComponents.enchantment_glint_override()) == .Some(true)
+    assert DataComponentMap.has(m10, DataComponents.max_stack_size())
+    assert !DataComponentMap.has(m10, DataComponents.glider())
+    assert DataComponentMap.size(m10) == 10
+    // with() replaces the old value under the same id
+    let m11 = DataComponentMap.with(m10, DataComponents.max_stack_size(), 16)
+    assert DataComponentMap.get_typed(m11, DataComponents.max_stack_size()) == .Some(16)
+    assert DataComponentMap.size(m11) == 10
+}
+
+test "component map: composite/without/filter/key_ids" {
+    let base = DataComponentMap.with(DataComponentMap.empty(), DataComponents.max_stack_size(), 64)
+    let over = DataComponentMap.with(base, DataComponents.repair_cost(), 5)
+    let composite = DataComponentMap.composite(base, over)
+    assert DataComponentMap.get_typed(composite, DataComponents.max_stack_size()) == .Some(64)
+    assert DataComponentMap.get_typed(composite, DataComponents.repair_cost()) == .Some(5)
+    let without = DataComponentMap.without(composite, DataComponents.max_stack_size())
+    assert !DataComponentMap.has(without, DataComponents.max_stack_size())
+    // repair_cost has Java absolute network id 19
+    let kept = DataComponentMap.filter(without, not_repair_cost)
+    assert DataComponentMap.size(kept) == 0
+    let ids = DataComponentMap.key_ids(base)
+    assert ids.len() == 1
+    let added = DataComponentMap.add_all(base, over)
+    assert DataComponentMap.size(added) == 2
+}
+
+priv fn not_repair_cost(id: u32) -> bool { id != 19 }
+
+test "component patch: set/get/forget/split/apply_to" {
+    let patch = DataComponentPatch.set(DataComponentPatch.empty(), DataComponents.damage(), 5)
+    let proto = DataComponentMap.with(DataComponentMap.empty(), DataComponents.damage(), 2)
+    assert DataComponentPatch.has(patch, DataComponents.damage())
+    assert DataComponentPatch.get(patch, proto, DataComponents.damage()) == .Some(5)
+    let removed = DataComponentPatch.remove(DataComponentPatch.empty(), DataComponents.damage())
+    assert DataComponentPatch.is_removed(removed, DataComponents.damage())
+    let got: Option<i32> = DataComponentPatch.get(removed, proto, DataComponents.damage())
+    assert got == .None
+    let split = DataComponentPatch.split(patch)
+    assert DataComponentMap.get_typed(split.added, DataComponents.damage()) == .Some(5)
+    assert split.removed.len() == 0
+    let applied = DataComponentPatch.apply_to(patch, DataComponentMap.empty())
+    assert DataComponentMap.get_typed(applied, DataComponents.damage()) == .Some(5)
+    let applied2 = DataComponentPatch.apply_to(removed, proto)
+    assert !DataComponentMap.has(applied2, DataComponents.damage())
+    assert DataComponentPatch.size(patch) == 1
+    assert DataComponentPatch.is_empty(DataComponentPatch.empty())
+    let pairs = DataComponentPatch.entry_pairs(patch)
+    assert pairs.len() == 1
+}
+
+test "validation rules live in the from_tag fns" {
+    assert max_stack_size_from_tag(.Int(1)) == .Some(1)
+    assert max_stack_size_from_tag(.Int(99)) == .Some(99)
+    assert max_stack_size_from_tag(.Int(0)) == .None
+    assert max_stack_size_from_tag(.Int(100)) == .None
+    assert max_stack_size_from_tag(.String("x")) == .None
+    assert positive_int_from_tag(.Int(1)) == .Some(1)
+    assert positive_int_from_tag(.Int(0)) == .None
+    assert non_negative_int_from_tag(.Int(0)) == .Some(0)
+    assert non_negative_int_from_tag(.Int(-1)) == .None
+    assert minimum_attack_charge_from_tag(.Float(0.0)) == .Some(0.0)
+    assert minimum_attack_charge_from_tag(.Float(1.0)) == .Some(1.0)
+    assert minimum_attack_charge_from_tag(.Float(1.5)) == .None
+    assert non_negative_float_from_tag(.Float(-0.5)) == .None
+    assert bool_from_tag(.Byte(1)) == .Some(true)
+    assert bool_from_tag(.Byte(0)) == .Some(false)
+    assert int_from_tag(.Int(-7)) == .Some(-7)
+    assert int_from_tag(.Float(1.0)) == .None
+}
+
+test "table: 36 entries with Java absolute ids and flags" {
+    let table = DataComponents.table()
+    assert DataComponents.size(table) == 36
+    assert DataComponents.by_name(table, mc_id("max_stack_size")) == .Some(1)
+    assert DataComponents.by_name(table, mc_id("cushion/color")) == .Some(122)
+    assert DataComponents.by_name(table, mc_id("custom_data")) == .None
+    // sparse: custom_data (id 0) is not ported, so its id is absent
+    assert DataComponents.entry(table, 0) == .None
+    let e1: Option<DataComponentEntry> = DataComponents.entry(table, 1)
+    assert e1 == .Some(DataComponentEntry { name: mc_id("max_stack_size"), network_id: 1, ignore_swap_animation: false, transient: false })
+    assert DataComponents.damage().ignore_swap_animation
+    assert !DataComponents.max_stack_size().ignore_swap_animation
+    assert DataComponents.creative_slot_lock().transient
+    assert DataComponents.additional_trade_cost().transient
+    assert DataComponents.map_post_processing().transient
+    assert !DataComponents.intangible_projectile().transient
+    assert DataComponents.wolf_collar().name.path == "wolf/collar"
+    assert DataComponents.tropical_fish_pattern_color().network_id == 98
+    assert DataComponents.map_id().network_id == 49
+    for e in DataComponents.entry_list() {
+        assert e.name.r#namespace == "minecraft"
+    }
+}
+
+test "table: stream codec field wires a varint (spot)" {
+    let ty = DataComponents.max_stack_size()
+    let w = std.bytes.Writer.new()
+    let enc = ty.stream.encode
+    enc(33, mut w)
+    assert w.view_of() == [0x21]
+    let r = std.bytes.Reader.new(w.view_of())
+    assert minecraft.util.var_int_decode(mut r) == .Some(33)
+}

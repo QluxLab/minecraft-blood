@@ -1,0 +1,67 @@
+
+namespace minecraft.core
+
+// Port of net.minecraft.core.IdMapper: two-way next-id assignment. Java keeps
+// a reference map T->int with defaultReturnValue(-1) plus an ArrayList<T> with
+// null holes; the port uses std.Map for both directions (structural keys) and
+// represents holes by absence. get_id returns -1 for unmapped things like
+// Java's getInt; by_id returns .None for holes and out-of-range ids. values()
+// reproduces Java's iterator order (the holey list scanned by id) instead of
+// the unordered map scan.
+//
+// Java's T is unconstrained (reference semantics); the port's map keys need
+// V: Eq + Hash, and every retrieval clones, so V: Clone as well.
+
+pub struct IdMapper<V: std.Eq + std.Hash + std.Clone> {
+    next_id: u32,
+    t_to_id: std.Map<V, u32>,
+    id_to_t: std.Map<u32, V>,
+}
+
+pub fn IdMapper.new<V: std.Eq + std.Hash + std.Clone>() -> IdMapper<V> {
+    IdMapper { next_id: 0, t_to_id: std.Map.new(), id_to_t: std.Map.new() }
+}
+
+pub fn IdMapper.add_mapping<V: std.Eq + std.Hash + std.Clone>(mut m: IdMapper<V>, thing: V, id: u32) {
+    m.t_to_id.insert(thing.clone(), id)
+    m.id_to_t.insert(id, thing.clone())
+    if m.next_id <= id { m.next_id = id + 1 }
+}
+
+pub fn IdMapper.add<V: std.Eq + std.Hash + std.Clone>(mut m: IdMapper<V>, thing: V) {
+    let next = m.next_id
+    IdMapper.add_mapping(mut m, thing, next)
+}
+
+pub fn IdMapper.get_id<V: std.Eq + std.Hash + std.Clone>(m: IdMapper<V>, thing: V) -> i32 {
+    match m.t_to_id.get_cloned(thing) {
+        .Some(id) => id.to_i32(),
+        .None => -1,
+    }
+}
+
+pub fn IdMapper.by_id<V: std.Eq + std.Hash + std.Clone>(m: IdMapper<V>, id: u32) -> Option<V> {
+    m.id_to_t.get_cloned(id)
+}
+
+pub fn IdMapper.contains<V: std.Eq + std.Hash + std.Clone>(m: IdMapper<V>, id: u32) -> bool {
+    m.id_to_t.contains(id)
+}
+
+pub fn IdMapper.size<V: std.Eq + std.Hash + std.Clone>(m: IdMapper<V>) -> u64 {
+    m.t_to_id.len()
+}
+
+// Java iterates the idToT list filtering nulls, i.e. ascending id order.
+pub fn IdMapper.values<V: std.Eq + std.Hash + std.Clone>(m: IdMapper<V>) -> Vec<V> {
+    let out = Vec.new()
+    let id = 0
+    while id < m.next_id {
+        match m.id_to_t.get_cloned(id) {
+            .Some(v) => out.push(v),
+            .None => {}
+        }
+        id += 1
+    }
+    out
+}

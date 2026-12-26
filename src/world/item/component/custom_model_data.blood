@@ -1,0 +1,176 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.CustomModelData: a record of
+// four parallel lists (floats / flags / strings / colors). The SNBT form is
+// a compound with all four lists; Java's optionalFieldOf encodes the value
+// even at its default, and the port writes every field while decode treats
+// missing keys as the empty list -- the same defaults either way. Colors use
+// the plain RGB_COLOR_CODEC (Int, no range check). Wire form: four lists,
+// each a varint count followed by FLOAT / BOOL / STRING_UTF8 / INT elements.
+//
+// getSafe(index) takes a u64 index here: Java's negative-index guard is not
+// representable, and out-of-range still answers None.
+
+@derive(Eq)
+pub struct CustomModelData {
+    pub floats: Vec<f32>,
+    pub flags: Vec<bool>,
+    pub strings: Vec<str>,
+    pub colors: Vec<i32>,
+}
+
+// Java's EMPTY constant: a const cannot call Vec.new(), so this is a fn
+// (same precedent as DataComponentMap.empty()).
+pub fn CustomModelData.empty() -> CustomModelData {
+    CustomModelData { floats: Vec.new(), flags: Vec.new(), strings: Vec.new(), colors: Vec.new() }
+}
+
+pub fn CustomModelData.get_float(c: CustomModelData, index: u64) -> Option<f32> {
+    if index < c.floats.len() { c.floats.get_cloned(index) } else { .None }
+}
+
+pub fn CustomModelData.get_boolean(c: CustomModelData, index: u64) -> Option<bool> {
+    if index < c.flags.len() { c.flags.get_cloned(index) } else { .None }
+}
+
+pub fn CustomModelData.get_string(c: CustomModelData, index: u64) -> Option<str> {
+    if index < c.strings.len() { c.strings.get_cloned(index) } else { .None }
+}
+
+pub fn CustomModelData.get_color(c: CustomModelData, index: u64) -> Option<i32> {
+    if index < c.colors.len() { c.colors.get_cloned(index) } else { .None }
+}
+
+pub fn CustomModelData.to_tag(c: CustomModelData) -> minecraft.nbt.Tag {
+    let floats: Vec<minecraft.nbt.Tag> = Vec.new()
+    for f in c.floats { floats.push(.Float(f)) }
+    let flags: Vec<minecraft.nbt.Tag> = Vec.new()
+    for fl in c.flags { flags.push(.Byte(if fl { 1 } else { 0 })) }
+    let strings: Vec<minecraft.nbt.Tag> = Vec.new()
+    for s in c.strings { strings.push(.String(s.clone())) }
+    let colors: Vec<minecraft.nbt.Tag> = Vec.new()
+    for col in c.colors { colors.push(.Int(col)) }
+    let comp: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    comp.insert("floats", .List(floats))
+    comp.insert("flags", .List(flags))
+    comp.insert("strings", .List(strings))
+    comp.insert("colors", .List(colors))
+    .Compound(comp)
+}
+
+pub fn CustomModelData.from_tag(move tag: minecraft.nbt.Tag) -> Option<CustomModelData> {
+    match tag {
+        minecraft.nbt.Tag.Compound(c) => {
+            let floats = match c.get_cloned("floats") {
+                .Some(.List(items)) => {
+                    let out = Vec.new()
+                    for item in items {
+                        match item {
+                            minecraft.nbt.Tag.Float(f) => out.push(f),
+                            _ => return .None,
+                        }
+                    }
+                    out
+                }
+                .Some(_) => return .None,
+                .None => Vec.new(),
+            }
+            let flags = match c.get_cloned("flags") {
+                .Some(.List(items)) => {
+                    let out = Vec.new()
+                    for item in items {
+                        match item {
+                            minecraft.nbt.Tag.Byte(b) => out.push(b != 0),
+                            _ => return .None,
+                        }
+                    }
+                    out
+                }
+                .Some(_) => return .None,
+                .None => Vec.new(),
+            }
+            let strings = match c.get_cloned("strings") {
+                .Some(.List(items)) => {
+                    let out = Vec.new()
+                    for item in items {
+                        match item {
+                            minecraft.nbt.Tag.String(s) => out.push(s.clone()),
+                            _ => return .None,
+                        }
+                    }
+                    out
+                }
+                .Some(_) => return .None,
+                .None => Vec.new(),
+            }
+            let colors = match c.get_cloned("colors") {
+                .Some(.List(items)) => {
+                    let out = Vec.new()
+                    for item in items {
+                        match item {
+                            minecraft.nbt.Tag.Int(i) => out.push(i),
+                            _ => return .None,
+                        }
+                    }
+                    out
+                }
+                .Some(_) => return .None,
+                .None => Vec.new(),
+            }
+            .Some(CustomModelData { floats, flags, strings, colors })
+        }
+        _ => .None,
+    }
+}
+
+pub fn custom_model_data_encode(c: CustomModelData, mut w: std.bytes.Writer) {
+    minecraft.util.write_var_int(c.floats.len().to_i32(), mut w)
+    for f in c.floats { minecraft.util.f32_encode(f, mut w) }
+    minecraft.util.write_var_int(c.flags.len().to_i32(), mut w)
+    for fl in c.flags { minecraft.util.bool_encode(fl, mut w) }
+    minecraft.util.write_var_int(c.strings.len().to_i32(), mut w)
+    for s in c.strings { minecraft.util.utf8_string_encode(s, 32767, mut w) }
+    minecraft.util.write_var_int(c.colors.len().to_i32(), mut w)
+    for col in c.colors { minecraft.util.i32_encode(col, mut w) }
+}
+
+pub fn custom_model_data_decode(mut r: std.bytes.Reader) -> Option<CustomModelData> {
+    let n_floats = match minecraft.util.read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if n_floats < 0 { return .None }
+    let floats = Vec.new()
+    let i = 0
+    while i < n_floats {
+        match minecraft.util.f32_decode(mut r) { .Some(f) => floats.push(f), .None => return .None }
+        i += 1
+    }
+    let n_flags = match minecraft.util.read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if n_flags < 0 { return .None }
+    let flags = Vec.new()
+    let j = 0
+    while j < n_flags {
+        match minecraft.util.bool_decode(mut r) { .Some(f) => flags.push(f), .None => return .None }
+        j += 1
+    }
+    let n_strings = match minecraft.util.read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if n_strings < 0 { return .None }
+    let strings = Vec.new()
+    let k = 0
+    while k < n_strings {
+        match minecraft.util.utf8_string_decode(mut r, 32767) { .Some(s) => strings.push(s), .None => return .None }
+        k += 1
+    }
+    let n_colors = match minecraft.util.read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if n_colors < 0 { return .None }
+    let colors = Vec.new()
+    let l = 0
+    while l < n_colors {
+        match minecraft.util.i32_decode(mut r) { .Some(v) => colors.push(v), .None => return .None }
+        l += 1
+    }
+    .Some(CustomModelData { floats, flags, strings, colors })
+}
+
+pub fn CustomModelData.stream_codec() -> minecraft.util.StreamCodec<CustomModelData> {
+    minecraft.util.StreamCodec.leaf(custom_model_data_encode, custom_model_data_decode)
+}

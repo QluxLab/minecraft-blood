@@ -1,0 +1,610 @@
+namespace minecraft.core.component
+
+// Port of net.minecraft.core.component.DataComponents -- the 36-component
+// portable subset, in DataComponents.java declaration order. Java holds each
+// type as a static field built through DataComponentType.Builder; Blood has
+// no module state, so every type is a plain fn (the util/codec.blood
+// "codecs are built by functions" precedent) and the registry-style lookups
+// become the type-erased Table below.
+//
+// Deviations from Java (all deliberate):
+// - Network ids are Java's absolute ids from DataComponents.java registration
+//   order (custom_data is 0, max_stack_size is 1, ..., cushion/color is 122),
+//   kept sparse: the ported subset simply lacks the unported ids, so a missed
+//   id lookup means "not ported", never "renumbered". Wire bytes (varint ids)
+//   stay vanilla-compatible once registry sync lands.
+// - The Codec framework is not ported, so Java's persistent codec splits
+//   into to_tag/from_tag fn fields (see DataComponentType). ExtraCodecs
+//   validation lives in the named from_tag fns below: max_stack_size is
+//   intRange(1, 99), max_damage is POSITIVE_INT, damage/repair_cost are
+//   NON_NEGATIVE_INT, minimum_attack_charge is floatRange(0.0, 1.0),
+//   potion_duration_scale is NON_NEGATIVE_FLOAT. additional_trade_cost has
+//   no Java codec at all (network-only), so its from_tag is unvalidated.
+// - `transient` mirrors Java's codec() == null: creative_slot_lock,
+//   additional_trade_cost and map_post_processing are network-only there.
+//   intangible_projectile is the reverse case -- persistent but not
+//   network-synchronized, so Java leaves its streamCodec null; the port's
+//   stream field is non-null and carries Unit's zero-byte codec instead.
+// - The type-erased Table carries only (name, id, flags); the typed fn
+//   fields live on the concrete DataComponentType values the accessor fns
+//   build. Java's BuiltInRegistries.DATA_COMPONENT_TYPE registry itself
+//   (MappedRegistry + RegistryAccess) is deferred.
+// - Java's COMMON_ITEM_COMPONENTS map mixes payload types (ItemLore,
+//   Enchantments, FoodProperties, ...) that are deferred, so it is deferred
+//   with them; the ported subset needs no defaults map yet.
+
+// The minecraft namespace name for a component path, built without revalidation
+// (every path below is a literal the port controls).
+priv fn mc_identifier(move path: str) -> minecraft.resources.Identifier {
+    minecraft.resources.Identifier { r#namespace: "minecraft", path }
+}
+
+// -- primitive tag helpers shared by the accessor fns -------------------------
+
+pub fn int_to_tag(v: i32) -> minecraft.nbt.Tag { .Int(v) }
+
+pub fn int_from_tag(move tag: minecraft.nbt.Tag) -> Option<i32> {
+    match tag {
+        minecraft.nbt.Tag.Int(i) => .Some(i),
+        _ => .None,
+    }
+}
+
+pub fn float_to_tag(v: f32) -> minecraft.nbt.Tag { .Float(v) }
+
+pub fn bool_to_tag(v: bool) -> minecraft.nbt.Tag { .Byte(if v { 1 } else { 0 }) }
+
+pub fn bool_from_tag(move tag: minecraft.nbt.Tag) -> Option<bool> {
+    match tag {
+        minecraft.nbt.Tag.Byte(b) => .Some(b != 0),
+        _ => .None,
+    }
+}
+
+// ExtraCodecs rule decoders (see the header note): one named fn per rule.
+pub fn max_stack_size_from_tag(move tag: minecraft.nbt.Tag) -> Option<i32> {
+    match tag {
+        minecraft.nbt.Tag.Int(i) => { if i >= 1 && i <= 99 { .Some(i) } else { .None } }
+        _ => .None,
+    }
+}
+
+pub fn positive_int_from_tag(move tag: minecraft.nbt.Tag) -> Option<i32> {
+    match tag {
+        minecraft.nbt.Tag.Int(i) => { if i > 0 { .Some(i) } else { .None } }
+        _ => .None,
+    }
+}
+
+pub fn non_negative_int_from_tag(move tag: minecraft.nbt.Tag) -> Option<i32> {
+    match tag {
+        minecraft.nbt.Tag.Int(i) => { if i >= 0 { .Some(i) } else { .None } }
+        _ => .None,
+    }
+}
+
+pub fn minimum_attack_charge_from_tag(move tag: minecraft.nbt.Tag) -> Option<f32> {
+    match tag {
+        minecraft.nbt.Tag.Float(f) => { if f >= 0.0 && f <= 1.0 { .Some(f) } else { .None } }
+        _ => .None,
+    }
+}
+
+pub fn non_negative_float_from_tag(move tag: minecraft.nbt.Tag) -> Option<f32> {
+    match tag {
+        minecraft.nbt.Tag.Float(f) => { if f >= 0.0 { .Some(f) } else { .None } }
+        _ => .None,
+    }
+}
+
+pub fn DataComponents.max_stack_size() -> DataComponentType<i32> {
+    DataComponentType {
+        name: mc_identifier("max_stack_size"),
+        network_id: 1,
+        to_tag: minecraft.core.component.int_to_tag,
+        from_tag: minecraft.core.component.max_stack_size_from_tag,
+        stream: minecraft.util.var_int_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.max_damage() -> DataComponentType<i32> {
+    DataComponentType {
+        name: mc_identifier("max_damage"),
+        network_id: 2,
+        to_tag: minecraft.core.component.int_to_tag,
+        from_tag: minecraft.core.component.positive_int_from_tag,
+        stream: minecraft.util.var_int_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.damage() -> DataComponentType<i32> {
+    DataComponentType {
+        name: mc_identifier("damage"),
+        network_id: 3,
+        to_tag: minecraft.core.component.int_to_tag,
+        from_tag: minecraft.core.component.non_negative_int_from_tag,
+        stream: minecraft.util.var_int_codec(),
+        ignore_swap_animation: true,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.unbreakable() -> DataComponentType<minecraft.util.Unit> {
+    DataComponentType {
+        name: mc_identifier("unbreakable"),
+        network_id: 4,
+        to_tag: minecraft.util.Unit.to_tag,
+        from_tag: minecraft.util.Unit.from_tag,
+        stream: minecraft.util.Unit.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.minimum_attack_charge() -> DataComponentType<f32> {
+    DataComponentType {
+        name: mc_identifier("minimum_attack_charge"),
+        network_id: 7,
+        to_tag: minecraft.core.component.float_to_tag,
+        from_tag: minecraft.core.component.minimum_attack_charge_from_tag,
+        stream: minecraft.util.f32_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.item_model() -> DataComponentType<minecraft.resources.Identifier> {
+    DataComponentType {
+        name: mc_identifier("item_model"),
+        network_id: 10,
+        to_tag: minecraft.resources.Identifier.to_tag,
+        from_tag: minecraft.resources.Identifier.from_tag,
+        stream: minecraft.resources.Identifier.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.rarity() -> DataComponentType<minecraft.world.item.Rarity> {
+    DataComponentType {
+        name: mc_identifier("rarity"),
+        network_id: 12,
+        to_tag: minecraft.world.item.Rarity.to_tag,
+        from_tag: minecraft.world.item.Rarity.from_tag,
+        stream: minecraft.world.item.Rarity.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.custom_model_data() -> DataComponentType<minecraft.world.item.component.CustomModelData> {
+    DataComponentType {
+        name: mc_identifier("custom_model_data"),
+        network_id: 17,
+        to_tag: minecraft.world.item.component.CustomModelData.to_tag,
+        from_tag: minecraft.world.item.component.CustomModelData.from_tag,
+        stream: minecraft.world.item.component.CustomModelData.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.tooltip_display() -> DataComponentType<minecraft.world.item.component.TooltipDisplay> {
+    DataComponentType {
+        name: mc_identifier("tooltip_display"),
+        network_id: 18,
+        to_tag: minecraft.world.item.component.TooltipDisplay.to_tag,
+        from_tag: minecraft.world.item.component.TooltipDisplay.from_tag,
+        stream: minecraft.world.item.component.TooltipDisplay.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.repair_cost() -> DataComponentType<i32> {
+    DataComponentType {
+        name: mc_identifier("repair_cost"),
+        network_id: 19,
+        to_tag: minecraft.core.component.int_to_tag,
+        from_tag: minecraft.core.component.non_negative_int_from_tag,
+        stream: minecraft.util.var_int_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.creative_slot_lock() -> DataComponentType<minecraft.util.Unit> {
+    DataComponentType {
+        name: mc_identifier("creative_slot_lock"),
+        network_id: 20,
+        to_tag: minecraft.util.Unit.to_tag,
+        from_tag: minecraft.util.Unit.from_tag,
+        stream: minecraft.util.Unit.stream_codec(),
+        ignore_swap_animation: false,
+        transient: true,
+    }
+}
+
+pub fn DataComponents.enchantment_glint_override() -> DataComponentType<bool> {
+    DataComponentType {
+        name: mc_identifier("enchantment_glint_override"),
+        network_id: 21,
+        to_tag: minecraft.core.component.bool_to_tag,
+        from_tag: minecraft.core.component.bool_from_tag,
+        stream: minecraft.util.bool_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.intangible_projectile() -> DataComponentType<minecraft.util.Unit> {
+    DataComponentType {
+        name: mc_identifier("intangible_projectile"),
+        network_id: 22,
+        to_tag: minecraft.util.Unit.to_tag,
+        from_tag: minecraft.util.Unit.from_tag,
+        stream: minecraft.util.Unit.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.use_cooldown() -> DataComponentType<minecraft.world.item.component.UseCooldown> {
+    DataComponentType {
+        name: mc_identifier("use_cooldown"),
+        network_id: 26,
+        to_tag: minecraft.world.item.component.UseCooldown.to_tag,
+        from_tag: minecraft.world.item.component.UseCooldown.from_tag,
+        stream: minecraft.world.item.component.UseCooldown.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.weapon() -> DataComponentType<minecraft.world.item.component.Weapon> {
+    DataComponentType {
+        name: mc_identifier("weapon"),
+        network_id: 29,
+        to_tag: minecraft.world.item.component.Weapon.to_tag,
+        from_tag: minecraft.world.item.component.Weapon.from_tag,
+        stream: minecraft.world.item.component.Weapon.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.glider() -> DataComponentType<minecraft.util.Unit> {
+    DataComponentType {
+        name: mc_identifier("glider"),
+        network_id: 34,
+        to_tag: minecraft.util.Unit.to_tag,
+        from_tag: minecraft.util.Unit.from_tag,
+        stream: minecraft.util.Unit.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.tooltip_style() -> DataComponentType<minecraft.resources.Identifier> {
+    DataComponentType {
+        name: mc_identifier("tooltip_style"),
+        network_id: 35,
+        to_tag: minecraft.resources.Identifier.to_tag,
+        from_tag: minecraft.resources.Identifier.from_tag,
+        stream: minecraft.resources.Identifier.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.attack_animation() -> DataComponentType<minecraft.world.item.component.SwingAnimation> {
+    DataComponentType {
+        name: mc_identifier("attack_animation"),
+        network_id: 40,
+        to_tag: minecraft.world.item.component.SwingAnimation.to_tag,
+        from_tag: minecraft.world.item.component.SwingAnimation.from_tag,
+        stream: minecraft.world.item.component.SwingAnimation.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.interact_animation() -> DataComponentType<minecraft.world.item.component.SwingAnimation> {
+    DataComponentType {
+        name: mc_identifier("interact_animation"),
+        network_id: 41,
+        to_tag: minecraft.world.item.component.SwingAnimation.to_tag,
+        from_tag: minecraft.world.item.component.SwingAnimation.from_tag,
+        stream: minecraft.world.item.component.SwingAnimation.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.additional_trade_cost() -> DataComponentType<i32> {
+    DataComponentType {
+        name: mc_identifier("additional_trade_cost"),
+        network_id: 42,
+        to_tag: minecraft.core.component.int_to_tag,
+        from_tag: minecraft.core.component.int_from_tag,
+        stream: minecraft.util.var_int_codec(),
+        ignore_swap_animation: false,
+        transient: true,
+    }
+}
+
+pub fn DataComponents.dye() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("dye"),
+        network_id: 47,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.dyed_color() -> DataComponentType<minecraft.world.item.component.DyedItemColor> {
+    DataComponentType {
+        name: mc_identifier("dyed_color"),
+        network_id: 48,
+        to_tag: minecraft.world.item.component.DyedItemColor.to_tag,
+        from_tag: minecraft.world.item.component.DyedItemColor.from_tag,
+        stream: minecraft.world.item.component.DyedItemColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.map_id() -> DataComponentType<minecraft.world.level.saveddata.maps.MapId> {
+    DataComponentType {
+        name: mc_identifier("map_id"),
+        network_id: 49,
+        to_tag: minecraft.world.level.saveddata.maps.MapId.to_tag,
+        from_tag: minecraft.world.level.saveddata.maps.MapId.from_tag,
+        stream: minecraft.world.level.saveddata.maps.MapId.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.map_post_processing() -> DataComponentType<minecraft.world.item.component.MapPostProcessing> {
+    DataComponentType {
+        name: mc_identifier("map_post_processing"),
+        network_id: 51,
+        to_tag: minecraft.world.item.component.MapPostProcessing.to_tag,
+        from_tag: minecraft.world.item.component.MapPostProcessing.from_tag,
+        stream: minecraft.world.item.component.MapPostProcessing.stream_codec(),
+        ignore_swap_animation: false,
+        transient: true,
+    }
+}
+
+pub fn DataComponents.potion_duration_scale() -> DataComponentType<f32> {
+    DataComponentType {
+        name: mc_identifier("potion_duration_scale"),
+        network_id: 55,
+        to_tag: minecraft.core.component.float_to_tag,
+        from_tag: minecraft.core.component.non_negative_float_from_tag,
+        stream: minecraft.util.f32_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.ominous_bottle_amplifier() -> DataComponentType<minecraft.world.item.component.OminousBottleAmplifier> {
+    DataComponentType {
+        name: mc_identifier("ominous_bottle_amplifier"),
+        network_id: 66,
+        to_tag: minecraft.world.item.component.OminousBottleAmplifier.to_tag,
+        from_tag: minecraft.world.item.component.OminousBottleAmplifier.from_tag,
+        stream: minecraft.world.item.component.OminousBottleAmplifier.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.note_block_sound() -> DataComponentType<minecraft.resources.Identifier> {
+    DataComponentType {
+        name: mc_identifier("note_block_sound"),
+        network_id: 74,
+        to_tag: minecraft.resources.Identifier.to_tag,
+        from_tag: minecraft.resources.Identifier.from_tag,
+        stream: minecraft.resources.Identifier.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.base_color() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("base_color"),
+        network_id: 76,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.wolf_collar() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("wolf/collar"),
+        network_id: 92,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.cat_collar() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("cat/collar"),
+        network_id: 115,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.sheep_color() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("sheep/color"),
+        network_id: 116,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.shulker_color() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("shulker/color"),
+        network_id: 117,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.tropical_fish_base_color() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("tropical_fish/base_color"),
+        network_id: 97,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.tropical_fish_pattern_color() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("tropical_fish/pattern_color"),
+        network_id: 98,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.waxed() -> DataComponentType<minecraft.util.Unit> {
+    DataComponentType {
+        name: mc_identifier("waxed"),
+        network_id: 121,
+        to_tag: minecraft.util.Unit.to_tag,
+        from_tag: minecraft.util.Unit.from_tag,
+        stream: minecraft.util.Unit.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+pub fn DataComponents.cushion_color() -> DataComponentType<minecraft.world.item.DyeColor> {
+    DataComponentType {
+        name: mc_identifier("cushion/color"),
+        network_id: 122,
+        to_tag: minecraft.world.item.DyeColor.to_tag,
+        from_tag: minecraft.world.item.DyeColor.from_tag,
+        stream: minecraft.world.item.DyeColor.stream_codec(),
+        ignore_swap_animation: false,
+        transient: false,
+    }
+}
+
+// -- type-erased table --------------------------------------------------------
+
+@derive(Eq)
+pub struct DataComponentEntry {
+    pub name: minecraft.resources.Identifier,
+    pub network_id: u32,
+    pub ignore_swap_animation: bool,
+    pub transient: bool,
+}
+
+pub struct Table {
+    // Sparse: Java absolute network id -> entry. Ids of unported types are
+    // simply absent (entry() answers .None for them).
+    pub by_id: std.Map<u32, DataComponentEntry>,
+    pub by_name: std.Map<minecraft.resources.Identifier, u32>,
+}
+
+pub fn DataComponents.entry_list() -> Vec<DataComponentEntry> {
+    [
+        DataComponentEntry { name: mc_identifier("max_stack_size"), network_id: 1, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("max_damage"), network_id: 2, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("damage"), network_id: 3, ignore_swap_animation: true, transient: false },
+        DataComponentEntry { name: mc_identifier("unbreakable"), network_id: 4, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("minimum_attack_charge"), network_id: 7, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("item_model"), network_id: 10, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("rarity"), network_id: 12, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("custom_model_data"), network_id: 17, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("tooltip_display"), network_id: 18, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("repair_cost"), network_id: 19, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("creative_slot_lock"), network_id: 20, ignore_swap_animation: false, transient: true },
+        DataComponentEntry { name: mc_identifier("enchantment_glint_override"), network_id: 21, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("intangible_projectile"), network_id: 22, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("use_cooldown"), network_id: 26, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("weapon"), network_id: 29, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("glider"), network_id: 34, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("tooltip_style"), network_id: 35, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("attack_animation"), network_id: 40, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("interact_animation"), network_id: 41, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("additional_trade_cost"), network_id: 42, ignore_swap_animation: false, transient: true },
+        DataComponentEntry { name: mc_identifier("dye"), network_id: 47, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("dyed_color"), network_id: 48, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("map_id"), network_id: 49, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("map_post_processing"), network_id: 51, ignore_swap_animation: false, transient: true },
+        DataComponentEntry { name: mc_identifier("potion_duration_scale"), network_id: 55, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("ominous_bottle_amplifier"), network_id: 66, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("note_block_sound"), network_id: 74, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("base_color"), network_id: 76, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("wolf/collar"), network_id: 92, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("cat/collar"), network_id: 115, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("sheep/color"), network_id: 116, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("shulker/color"), network_id: 117, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("tropical_fish/base_color"), network_id: 97, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("tropical_fish/pattern_color"), network_id: 98, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("waxed"), network_id: 121, ignore_swap_animation: false, transient: false },
+        DataComponentEntry { name: mc_identifier("cushion/color"), network_id: 122, ignore_swap_animation: false, transient: false },    ]
+}
+
+pub fn DataComponents.table() -> Table {
+    let list = DataComponents.entry_list()
+    let by_name = std.Map.new()
+    let by_id = std.Map.new()
+    for e in list {
+        by_name.insert(e.name.clone(), e.network_id)
+        by_id.insert(e.network_id, e.clone())
+    }
+    Table { by_id, by_name }
+}
+
+pub fn DataComponents.by_name(table: Table, name: minecraft.resources.Identifier) -> Option<u32> {
+    table.by_name.get_cloned(name)
+}
+
+pub fn DataComponents.entry(table: Table, network_id: u32) -> Option<DataComponentEntry> {
+    table.by_id.get_cloned(network_id)
+}
+
+pub fn DataComponents.size(table: Table) -> u64 {
+    table.by_id.len()
+}

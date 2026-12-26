@@ -1,0 +1,49 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.OminousBottleAmplifier.
+// Java's codec is intRange(0, 4), so from_tag rejects out-of-range values;
+// the NBT form is a bare Int and the wire form a VAR_INT.
+
+@derive(Eq)
+pub struct OminousBottleAmplifier {
+    pub value: i32,
+}
+
+pub const OminousBottleAmplifier.MIN_AMPLIFIER: i32 = 0
+pub const OminousBottleAmplifier.MAX_AMPLIFIER: i32 = 4
+pub const OminousBottleAmplifier.EFFECT_DURATION: i32 = 120000
+
+pub fn OminousBottleAmplifier.to_tag(a: OminousBottleAmplifier) -> minecraft.nbt.Tag {
+    .Int(a.value)
+}
+
+pub fn OminousBottleAmplifier.from_tag(move tag: minecraft.nbt.Tag) -> Option<OminousBottleAmplifier> {
+    match tag {
+        minecraft.nbt.Tag.Int(v) => {
+            if v < OminousBottleAmplifier.MIN_AMPLIFIER { .None }
+            else if v > OminousBottleAmplifier.MAX_AMPLIFIER { .None }
+            else { .Some(OminousBottleAmplifier { value: v }) }
+        }
+        _ => .None,
+    }
+}
+
+pub fn ominous_bottle_amplifier_encode(a: OminousBottleAmplifier, mut w: std.bytes.Writer) {
+    minecraft.util.write_var_int(a.value, mut w)
+}
+
+pub fn ominous_bottle_amplifier_decode(mut r: std.bytes.Reader) -> Option<OminousBottleAmplifier> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(v) => {
+            if v < OminousBottleAmplifier.MIN_AMPLIFIER { .None }
+            else if v > OminousBottleAmplifier.MAX_AMPLIFIER { .None }
+            else { .Some(OminousBottleAmplifier { value: v }) }
+        }
+        .None => .None,
+    }
+}
+
+pub fn OminousBottleAmplifier.stream_codec() -> minecraft.util.StreamCodec<OminousBottleAmplifier> {
+    minecraft.util.StreamCodec.leaf(ominous_bottle_amplifier_encode, ominous_bottle_amplifier_decode)
+}

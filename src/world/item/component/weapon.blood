@@ -1,0 +1,61 @@
+
+namespace minecraft.world.item.component
+
+// Port of net.minecraft.world.item.component.Weapon. SNBT form: compound
+// {item_damage_per_attack: int, disable_blocking_for_seconds: float} with
+// Java's defaults (1 / 0.0) for missing fields; the codec checks
+// (NON_NEGATIVE_INT / NON_NEGATIVE_FLOAT) live in from_tag. Wire form:
+// VAR_INT + FLOAT.
+
+@derive(Eq)
+pub struct Weapon {
+    pub item_damage_per_attack: i32,
+    pub disable_blocking_for_seconds: f32,
+}
+
+pub const Weapon.AXE_DISABLES_BLOCKING_FOR_SECONDS: f32 = 5.0
+
+pub fn Weapon.to_tag(w: Weapon) -> minecraft.nbt.Tag {
+    let c: std.Map<str, minecraft.nbt.Tag> = std.Map.new()
+    c.insert("item_damage_per_attack", .Int(w.item_damage_per_attack))
+    c.insert("disable_blocking_for_seconds", .Float(w.disable_blocking_for_seconds))
+    .Compound(c)
+}
+
+pub fn Weapon.from_tag(move tag: minecraft.nbt.Tag) -> Option<Weapon> {
+    match tag {
+        minecraft.nbt.Tag.Compound(c) => {
+            let damage = match c.get_cloned("item_damage_per_attack") {
+                .Some(.Int(d)) => { if d < 0 { return .None } else { d } }
+                .Some(_) => return .None,
+                .None => 1,
+            }
+            let blocking = match c.get_cloned("disable_blocking_for_seconds") {
+                .Some(.Float(f)) => { if f < 0.0 { return .None } else { f } }
+                .Some(_) => return .None,
+                .None => 0.0,
+            }
+            .Some(Weapon { item_damage_per_attack: damage, disable_blocking_for_seconds: blocking })
+        }
+        _ => .None,
+    }
+}
+
+pub fn weapon_encode(w: Weapon, mut wr: std.bytes.Writer) {
+    minecraft.util.write_var_int(w.item_damage_per_attack, mut wr)
+    minecraft.util.f32_encode(w.disable_blocking_for_seconds, mut wr)
+}
+
+pub fn weapon_decode(mut r: std.bytes.Reader) -> Option<Weapon> {
+    match minecraft.util.read_var_int(mut r) {
+        .Some(damage) => match minecraft.util.f32_decode(mut r) {
+            .Some(blocking) => .Some(Weapon { item_damage_per_attack: damage, disable_blocking_for_seconds: blocking }),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn Weapon.stream_codec() -> minecraft.util.StreamCodec<Weapon> {
+    minecraft.util.StreamCodec.leaf(weapon_encode, weapon_decode)
+}

@@ -1,0 +1,294 @@
+
+namespace minecraft.core
+
+// Port of net.minecraft.core.Holder (sealed interface: the Direct record and
+// the Reference class) plus its HolderOwner.
+//
+// Deviations from Java (all deliberate):
+// - Java's HolderOwner<T> is an interface whose canSerialize compares owner
+//   identity; Blood has neither identity nor trait objects, so Reference
+//   stores the owner as a minecraft.resources.ResourceKey (the owning registry's key) and
+//   can_serialize_in compares keys. MappedRegistry.canSerialize compares
+//   registry identity, so key comparison is equivalent there.
+// - unwrap()'s Either<minecraft.resources.ResourceKey, T> (datafixers' Either, not ported) splits
+//   into unwrap_key() plus value().
+// - Java's Reference mutates in place (bindKey/bindValue/bindTags/
+//   bindComponents); the port rebuilds and returns the enum value. bind_* on
+//   a Direct holder is a no-op clone: Java's Direct is immutable and its
+//   class simply has no such methods.
+// - Java's key()/value()/components()/boundTags() throw on unbound state;
+//   the port fails with HolderError for value/key/components, and returns
+//   false/empty for the predicates (is_identifier/is_tag/tags) instead of
+//   throwing. is(minecraft.resources.ResourceKey) compares structurally where Java compares
+//   interned identity.
+// - Java's Reference equality is identity (a class, not a record); the port
+//   derives structural Eq, equivalent in practice because each registry
+//   entry owns exactly one Reference.
+// - Java's T is a reference with no clone requirement; the port's V is
+//   cloned on the way out, so V: Eq + Clone throughout.
+
+@derive(Eq)
+pub enum HolderError {
+    UnboundValue,
+    UnboundKey,
+    ComponentsNotBound,
+    KeyChange,
+}
+
+// Java's Holder.Kind enum.
+@derive(Eq)
+pub enum HolderKind {
+    Reference,
+    Direct,
+}
+
+@derive(Eq)
+pub struct HolderRef<V: std.Eq + std.Clone> {
+    pub owner: minecraft.resources.ResourceKey,
+    pub key: Option<minecraft.resources.ResourceKey>,
+    pub value: Option<V>,
+    pub tags: Option<Vec<minecraft.tags.TagKey>>,
+    pub components: Option<minecraft.core.component.DataComponentMap>,
+}
+
+@derive(Eq)
+pub enum Holder<V: std.Eq + std.Clone> {
+    Direct { value: V, components: minecraft.core.component.DataComponentMap },
+    Reference(HolderRef<V>),
+}
+
+// Holder.direct(value) -- Java pairs it with minecraft.core.component.DataComponentMap.EMPTY.
+pub fn Holder.direct<V: std.Eq + std.Clone>(value: V) -> Holder<V> {
+    .Direct { value: value.clone(), components: minecraft.core.component.DataComponentMap.empty() }
+}
+
+pub fn Holder.direct_with<V: std.Eq + std.Clone>(value: V, components: minecraft.core.component.DataComponentMap) -> Holder<V> {
+    .Direct { value: value.clone(), components: components.clone() }
+}
+
+// Holder.Reference.createStandAlone(owner, key): the value binds at freeze.
+pub fn Holder.reference_standalone<V: std.Eq + std.Clone>(owner: minecraft.resources.ResourceKey, key: minecraft.resources.ResourceKey) -> Holder<V> {
+    .Reference(HolderRef { owner: owner.clone(), key: .Some(key.clone()), value: .None, tags: .None, components: .None })
+}
+
+pub fn Holder.is_bound<V: std.Eq + std.Clone>(h: Holder<V>) -> bool {
+    match h {
+        .Direct { .. } => true,
+        .Reference(r) => match r.key {
+            .Some(_) => match r.value {
+                .Some(_) => true,
+                .None => false,
+            },
+            .None => false,
+        },
+    }
+}
+
+pub fn Holder.are_components_bound<V: std.Eq + std.Clone>(h: Holder<V>) -> bool {
+    match h {
+        .Direct { .. } => true,
+        .Reference(r) => match r.components {
+            .Some(_) => true,
+            .None => false,
+        },
+    }
+}
+
+pub fn Holder.value<V: std.Eq + std.Clone>(h: Holder<V>) -> V fails { HolderError } {
+    match h {
+        .Direct { value, .. } => value.clone(),
+        .Reference(r) => match r.value {
+            .Some(v) => v.clone(),
+            .None => fail HolderError.UnboundValue,
+        },
+    }
+}
+
+// Java exposes key() only on Reference (Direct has no key at all); the port
+// fails UnboundKey for Direct holders.
+pub fn Holder.key<V: std.Eq + std.Clone>(h: Holder<V>) -> minecraft.resources.ResourceKey fails { HolderError } {
+    match h {
+        .Reference(r) => match r.key {
+            .Some(k) => k.clone(),
+            .None => fail HolderError.UnboundKey,
+        },
+        .Direct { .. } => fail HolderError.UnboundKey,
+    }
+}
+
+pub fn Holder.unwrap_key<V: std.Eq + std.Clone>(h: Holder<V>) -> Option<minecraft.resources.ResourceKey> {
+    match h {
+        .Direct { .. } => .None,
+        .Reference(r) => match r.key {
+            .Some(k) => .Some(k.clone()),
+            .None => .None,
+        },
+    }
+}
+
+pub fn Holder.components<V: std.Eq + std.Clone>(h: Holder<V>) -> minecraft.core.component.DataComponentMap fails { HolderError } {
+    match h {
+        .Direct { components, .. } => components.clone(),
+        .Reference(r) => match r.components {
+            .Some(c) => c.clone(),
+            .None => fail HolderError.ComponentsNotBound,
+        },
+    }
+}
+
+// Java's bindValue on STAND_ALONE references just overwrites (the intrusive
+// identity check does not exist here); the port rebuilds the holder.
+pub fn Holder.bind_value<V: std.Eq + std.Clone>(h: Holder<V>, value: V) -> Holder<V> {
+    match h {
+        .Reference(r) => .Reference(HolderRef {
+            owner: r.owner.clone(),
+            key: r.key.clone(),
+            value: .Some(value.clone()),
+            tags: r.tags.clone(),
+            components: r.components.clone(),
+        }),
+        .Direct { .. } => h.clone(),
+    }
+}
+
+// Java's bindKey throws when the key changes; the port fails KeyChange.
+pub fn Holder.bind_key<V: std.Eq + std.Clone>(h: Holder<V>, key: minecraft.resources.ResourceKey) -> Holder<V> fails { HolderError } {
+    match h {
+        .Reference(r) => match r.key {
+            .Some(existing) => {
+                if existing != key { fail HolderError.KeyChange }
+                .Reference(HolderRef {
+                    owner: r.owner.clone(),
+                    key: .Some(key.clone()),
+                    value: r.value.clone(),
+                    tags: r.tags.clone(),
+                    components: r.components.clone(),
+                })
+            }
+            .None => .Reference(HolderRef {
+                owner: r.owner.clone(),
+                key: .Some(key.clone()),
+                value: r.value.clone(),
+                tags: r.tags.clone(),
+                components: r.components.clone(),
+            }),
+        },
+        .Direct { .. } => fail HolderError.KeyChange,
+    }
+}
+
+pub fn Holder.bind_tags<V: std.Eq + std.Clone>(h: Holder<V>, tags: Vec<minecraft.tags.TagKey>) -> Holder<V> {
+    match h {
+        .Reference(r) => .Reference(HolderRef {
+            owner: r.owner.clone(),
+            key: r.key.clone(),
+            value: r.value.clone(),
+            tags: .Some(tags.clone()),
+            components: r.components.clone(),
+        }),
+        .Direct { .. } => h.clone(),
+    }
+}
+
+pub fn Holder.bind_components<V: std.Eq + std.Clone>(h: Holder<V>, components: minecraft.core.component.DataComponentMap) -> Holder<V> {
+    match h {
+        .Reference(r) => .Reference(HolderRef {
+            owner: r.owner.clone(),
+            key: r.key.clone(),
+            value: r.value.clone(),
+            tags: r.tags.clone(),
+            components: .Some(components.clone()),
+        }),
+        .Direct { .. } => h.clone(),
+    }
+}
+
+pub fn Holder.is_identifier<V: std.Eq + std.Clone>(h: Holder<V>, key: minecraft.resources.Identifier) -> bool {
+    match h {
+        .Direct { .. } => false,
+        .Reference(r) => match r.key {
+            .Some(k) => k.identifier == key,
+            .None => false,
+        },
+    }
+}
+
+pub fn Holder.is_key<V: std.Eq + std.Clone>(h: Holder<V>, key: minecraft.resources.ResourceKey) -> bool {
+    match h {
+        .Direct { .. } => false,
+        .Reference(r) => match r.key {
+            .Some(k) => k == key,
+            .None => false,
+        },
+    }
+}
+
+pub fn Holder.is_tag<V: std.Eq + std.Clone>(h: Holder<V>, tag: minecraft.tags.TagKey) -> bool {
+    match h {
+        .Direct { .. } => false,
+        .Reference(r) => match r.tags {
+            .Some(ts) => ts.contains(tag.clone()),
+            .None => false,
+        },
+    }
+}
+
+// Java's deprecated is(Holder): Direct compares values (throwing on an
+// unbound other reference), Reference delegates to is(minecraft.resources.ResourceKey). The port
+// answers false for the unbound/mismatched cases instead of throwing.
+pub fn Holder.is_holder<V: std.Eq + std.Clone>(h: Holder<V>, other: Holder<V>) -> bool {
+    match h {
+        .Direct { value, .. } => match other {
+            .Direct { value: other_value, .. } => value == other_value,
+            .Reference(_) => false,
+        },
+        .Reference(r) => match r.key {
+            .Some(k) => match other {
+                .Reference(other_ref) => match other_ref.key {
+                    .Some(other_key) => k == other_key,
+                    .None => false,
+                },
+                .Direct { .. } => false,
+            },
+            .None => false,
+        },
+    }
+}
+
+// Java: context.canSerialize(this.owner) -- HolderOwner identity; the port
+// compares the owning registry keys.
+pub fn Holder.can_serialize_in<V: std.Eq + std.Clone>(h: Holder<V>, context_owner: minecraft.resources.ResourceKey) -> bool {
+    match h {
+        .Direct { .. } => true,
+        .Reference(r) => r.owner == context_owner,
+    }
+}
+
+// Java: getRegisteredNameIfPresent / getRegisteredName ("[unregistered]").
+pub fn Holder.registered_name<V: std.Eq + std.Clone>(h: Holder<V>) -> str {
+    match h {
+        .Direct { .. } => "[unregistered]",
+        .Reference(r) => match r.key {
+            .Some(k) => minecraft.resources.Identifier.to_string(k.identifier),
+            .None => "[unregistered]",
+        },
+    }
+}
+
+// Java streams bound tags; unbound references throw -- the port yields empty.
+pub fn Holder.tags<V: std.Eq + std.Clone>(h: Holder<V>) -> Vec<minecraft.tags.TagKey> {
+    match h {
+        .Direct { .. } => Vec.new(),
+        .Reference(r) => match r.tags {
+            .Some(ts) => ts.clone(),
+            .None => Vec.new(),
+        },
+    }
+}
+
+pub fn Holder.kind<V: std.Eq + std.Clone>(h: Holder<V>) -> HolderKind {
+    match h {
+        .Direct { .. } => .Direct,
+        .Reference(_) => .Reference,
+    }
+}
