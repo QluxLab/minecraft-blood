@@ -1,0 +1,32 @@
+namespace minecraft.util
+
+// Port of net.minecraft.core.Vec3i (block-position int vector). Vanilla keeps it
+// in `core`; the port places it beside Vec3 since Vec3's corner helpers need it.
+// Only the members the math/util layer consumes are ported so far (see AGENTS.md).
+
+@derive(Copy, Eq, Show)
+pub struct Vec3i {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+pub const Vec3i.ZERO: Vec3i = Vec3i { x: 0, y: 0, z: 0 }
+
+pub fn Vec3i.new(x: i32, y: i32, z: i32) -> Vec3i { Vec3i { x, y, z } }
+
+pub fn Vec3i.new_from(vec: Vec3) -> Vec3i { Vec3i { x: vec.x.to_i32(), y: vec.y.to_i32(), z: vec.z.to_i32() } }
+
+// java hashCode: (y + z * 31) * 31 + x, wrapping.
+pub fn Vec3i.hash_code(v: Vec3i) -> i32 {
+    let a = std.i32.wrapping_add(v.y, std.i32.wrapping_mul(v.z, 31))
+    std.i32.wrapping_add(std.i32.wrapping_mul(a, 31), v.x)
+}
+
+impl std.Ord for Vec3i {
+    // Reference compareTo order: y, then z, then x.
+    fn cmp(a: Vec3i, b: Vec3i) -> std.Ordering {
+        std.Ordering.then(a.y.cmp(b.y), std.Ordering.then(a.z.cmp(b.z), a.x.cmp(b.x)))
+    }
+    fn unordered(a: Vec3i) -> bool { false }
+}

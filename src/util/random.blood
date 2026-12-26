@@ -1,0 +1,448 @@
+namespace minecraft.util
+
+// Port of net.minecraft.util.RandomSource and the levelgen LCG behind it
+// (LegacyRandomSource / SingleThreadedRandomSource / MarsagliaPolarGaussian).
+//
+// The reference has three implementations: LegacyRandomSource (atomic state),
+// SingleThreadedRandomSource (plain state) and a thread-safe legacy variant.
+// All three draw from the same java.util.Random 48-bit LCG, so the sequences
+// are identical; the port keeps one non-atomic implementation.
+//
+// Not ported yet: RandomSupport.generateUniqueSeed (needs process-wide counter
+// + clock) and seedFromHashOf (needs MD5); see AGENTS.md.
+
+const LCG_MULTIPLIER: u64 = 25214903917
+const LCG_INCREMENT: u64 = 11
+const LCG_MODULUS_MASK: u64 = 281474976710655  // 2^48 - 1
+const SET_SEED_XOR: u64 = 25214903917
+const FLOAT_MULTIPLIER: f32 = 5.9604645E-8     // 2^-24, as in BitRandomSource
+const DOUBLE_MULTIPLIER: f32 = 1.110223E-16    // the reference's float-typed constant
+
+pub struct LegacyRandomSource {
+    seed: u64,
+    have_next_next_gaussian: bool,
+    next_next_gaussian: f64,
+}
+
+pub fn LegacyRandomSource.new(seed: i64) -> LegacyRandomSource {
+    let s = LegacyRandomSource { seed: 0, have_next_next_gaussian: false, next_next_gaussian: 0.0 }
+    s.set_seed(seed)
+    s
+}
+
+pub fn LegacyRandomSource.set_seed(mut s: LegacyRandomSource, seed: i64) {
+    s.seed = (seed.to_u64() ^ SET_SEED_XOR) & LCG_MODULUS_MASK
+    s.have_next_next_gaussian = false
+    s.next_next_gaussian = 0.0
+}
+
+// The LCG core: advance the state, return the top `bits` bits as an int.
+pub fn LegacyRandomSource.next_bits(mut s: LegacyRandomSource, bits: i32) -> i32 {
+    let new_seed = std.u64.wrapping_mul(s.seed, LCG_MULTIPLIER)
+    let new_seed = std.u64.wrapping_add(new_seed, LCG_INCREMENT) & LCG_MODULUS_MASK
+    s.seed = new_seed
+    let shift = ((48 - bits) & 63).to_u64()
+    (new_seed >> shift).to_i32()
+}
+
+pub fn LegacyRandomSource.next_int(mut s: LegacyRandomSource) -> i32 { s.next_bits(32) }
+
+// BitRandomSource.nextInt(bound): exact port, including the power-of-two fast
+// path and the rejection loop's wrapping int arithmetic.
+pub fn LegacyRandomSource.next_int_bounded(mut s: LegacyRandomSource, bound: i32) -> i32 {
+    assert bound > 0
+    if (bound & (bound - 1)) == 0 {
+        let product = bound.to_i64() * s.next_bits(31).to_i64()
+        return (product >> 31).to_i32()
+    }
+    let sample = 0
+    let modulo = 0
+    loop {
+        sample = s.next_bits(31)
+        modulo = sample % bound
+        let overflow_check = std.i32.wrapping_add(std.i32.wrapping_sub(sample, modulo), bound - 1)
+        if !(overflow_check < 0) { break }
+    }
+    modulo
+}
+
+pub fn LegacyRandomSource.next_int_between_inclusive(mut s: LegacyRandomSource, min: i32, max_inclusive: i32) -> i32 {
+    s.next_int_bounded(max_inclusive - min + 1) + min
+}
+
+pub fn LegacyRandomSource.next_long(mut s: LegacyRandomSource) -> i64 {
+    let upper = s.next_bits(32)
+    let lower = s.next_bits(32)
+    let shifted = upper.to_u32().to_u64() << 32
+    std.u64.wrapping_add(shifted, lower.to_i64().to_u64()).to_i64()
+}
+
+pub fn LegacyRandomSource.next_boolean(mut s: LegacyRandomSource) -> bool { s.next_bits(1) != 0 }
+
+pub fn LegacyRandomSource.next_float(mut s: LegacyRandomSource) -> f32 {
+    s.next_bits(24).to_f32() * FLOAT_MULTIPLIER
+}
+
+// The reference computes `combined * 1.110223E-16F` in FLOAT precision (Java
+// promotes long * float to float), then widens to double. Kept as-is.
+pub fn LegacyRandomSource.next_double(mut s: LegacyRandomSource) -> f64 {
+    let upper = s.next_bits(26)
+    let lower = s.next_bits(27)
+    let combined = (upper.to_u32().to_u64() << 27) + lower.to_u64()
+    let scaled = combined.to_f32() * DOUBLE_MULTIPLIER
+    scaled.to_f64()
+}
+
+// Marsaglia polar method with the reference's cached second value.
+pub fn LegacyRandomSource.next_gaussian(mut s: LegacyRandomSource) -> f64 {
+    if s.have_next_next_gaussian {
+        s.have_next_next_gaussian = false
+        return s.next_next_gaussian
+    }
+    let x = 0.0
+    let y = 0.0
+    let radius_squared = 0.0
+    loop {
+        x = 2.0 * s.next_double() - 1.0
+        y = 2.0 * s.next_double() - 1.0
+        radius_squared = x * x + y * y
+        if radius_squared < 1.0 && radius_squared != 0.0 { break }
+    }
+    let multiplier = std.f64.sqrt(-2.0 * std.f64.ln(radius_squared) / radius_squared)
+    s.next_next_gaussian = y * multiplier
+    s.have_next_next_gaussian = true
+    x * multiplier
+}
+
+pub fn LegacyRandomSource.triangle(mut s: LegacyRandomSource, mean: f64, spread: f64) -> f64 {
+    let a = s.next_double()
+    let b = s.next_double()
+    mean + spread * (a - b)
+}
+
+pub fn LegacyRandomSource.triangle_f32(mut s: LegacyRandomSource, mean: f32, spread: f32) -> f32 {
+    let a = s.next_float()
+    let b = s.next_float()
+    mean + spread * (a - b)
+}
+
+pub fn LegacyRandomSource.consume_count(mut s: LegacyRandomSource, rounds: i32) {
+    for _ in 0..rounds { s.next_int() }
+}
+
+pub fn LegacyRandomSource.fork(mut s: LegacyRandomSource) -> LegacyRandomSource {
+    let seed = s.next_long()
+    LegacyRandomSource.new(seed)
+}
+
+pub fn LegacyRandomSource.fork_positional(mut s: LegacyRandomSource) -> LegacyPositionalRandomFactory {
+    LegacyPositionalRandomFactory.new(s.next_long())
+}
+
+// -- positional factory ---------------------------------------------------------
+
+pub struct LegacyPositionalRandomFactory {
+    seed: i64,
+}
+
+pub fn LegacyPositionalRandomFactory.new(seed: i64) -> LegacyPositionalRandomFactory {
+    LegacyPositionalRandomFactory { seed }
+}
+
+pub fn LegacyPositionalRandomFactory.at(f: LegacyPositionalRandomFactory, x: i32, y: i32, z: i32) -> LegacyRandomSource {
+    let positional_seed = Mth.get_seed(x, y, z)
+    LegacyRandomSource.new(positional_seed ^ f.seed)
+}
+
+pub fn LegacyPositionalRandomFactory.from_hash_of(f: LegacyPositionalRandomFactory, name: str) -> LegacyRandomSource {
+    LegacyRandomSource.new(string_hash_code(name).to_i64() ^ f.seed)
+}
+
+pub fn LegacyPositionalRandomFactory.from_seed(f: LegacyPositionalRandomFactory, seed: i64) -> LegacyRandomSource {
+    LegacyRandomSource.new(seed)
+}
+
+// -- RandomSupport ----------------------------------------------------------------
+
+pub struct RandomSupport {}
+
+// Java signed literals, kept as bit patterns:
+// GOLDEN_RATIO_64 = -7046029254386353131L, SILVER_RATIO_64 = 7640891576956012809L.
+pub const RandomSupport.GOLDEN_RATIO_64: u64 = 11400714819323198485
+pub const RandomSupport.SILVER_RATIO_64: u64 = 7640891576956012809
+
+// Stafford's 13a variant mix; multipliers -4658895280553007687L / -7723592293110705685L.
+pub fn RandomSupport.mix_stafford13(z: i64) -> i64 {
+    let v = z.to_u64()
+    v = std.u64.wrapping_mul(v ^ (v >> 30), 13787848793156543929)
+    v = std.u64.wrapping_mul(v ^ (v >> 27), 10723151780598845931)
+    (v ^ (v >> 31)).to_i64()
+}
+
+@derive(Copy, Eq, Show)
+pub struct Seed128bit {
+    pub seed_lo: u64,
+    pub seed_hi: u64,
+}
+
+pub fn Seed128bit.xor(seed: Seed128bit, lo: u64, hi: u64) -> Seed128bit {
+    Seed128bit { seed_lo: seed.seed_lo ^ lo, seed_hi: seed.seed_hi ^ hi }
+}
+
+pub fn Seed128bit.xor_seed128(seed: Seed128bit, other: Seed128bit) -> Seed128bit {
+    Seed128bit.xor(seed, other.seed_lo, other.seed_hi)
+}
+
+pub fn Seed128bit.mixed(seed: Seed128bit) -> Seed128bit {
+    Seed128bit {
+        seed_lo: RandomSupport.mix_stafford13(seed.seed_lo.to_i64()).to_u64(),
+        seed_hi: RandomSupport.mix_stafford13(seed.seed_hi.to_i64()).to_u64(),
+    }
+}
+
+pub fn RandomSupport.upgrade_seed_to_128bit_unmixed(legacy_seed: i64) -> Seed128bit {
+    let low_bits = legacy_seed.to_u64() ^ RandomSupport.SILVER_RATIO_64
+    let high_bits = std.u64.wrapping_add(low_bits, RandomSupport.GOLDEN_RATIO_64)
+    Seed128bit { seed_lo: low_bits, seed_hi: high_bits }
+}
+
+pub fn RandomSupport.upgrade_seed_to_128bit(legacy_seed: i64) -> Seed128bit {
+    RandomSupport.upgrade_seed_to_128bit_unmixed(legacy_seed).mixed()
+}
+
+// -- weighted random ------------------------------------------------------------------
+
+@derive(Copy)
+pub struct Weighted<T> {
+    pub value: T,
+    pub weight: i32,
+}
+
+pub fn Weighted.new<T>(move value: T, weight: i32) -> Weighted<T> {
+    assert weight >= 0
+    Weighted { value, weight }
+}
+
+pub fn Weighted.map<T, U>(w: Weighted<T>, f: (T) -> U) -> Weighted<U> { Weighted { value: f(w.value), weight: w.weight } }
+
+pub struct WeightedRandom {}
+
+pub fn WeightedRandom.get_total_weight<T>(items: [T], weight_getter: (T) -> i32) -> i32 {
+    let total: i64 = 0
+    for item in items {
+        total = total + weight_getter(item).to_i64()
+    }
+    assert total <= 2147483647
+    total.to_i32()
+}
+
+// Java returns the selected element itself; Blood has no Clone derive for
+// generic T, so these return the INDEX of the selected element and the caller
+// indexes into its own collection.
+pub fn WeightedRandom.get_weighted_item<T>(items: [T], index: i32, weight_getter: (T) -> i32) -> Option<u64> {
+    let remaining = index
+    let position: u64 = 0
+    for item in items {
+        remaining = remaining - weight_getter(item)
+        if remaining < 0 { return .Some(position) }
+        position = position + 1
+    }
+    .None
+}
+
+pub fn WeightedRandom.get_random_item<T>(mut random: LegacyRandomSource, items: [T], weight_getter: (T) -> i32) -> Option<u64> {
+    let total_weight = WeightedRandom.get_total_weight(items, weight_getter)
+    if total_weight == 0 { return .None }
+    let selection = random.next_int_bounded(total_weight)
+    WeightedRandom.get_weighted_item(items, selection, weight_getter)
+}
+
+pub struct WeightedList<E> {
+    items: Vec<Weighted<E>>,
+    total_weight: i32,
+}
+
+// Java expands total weight below 64 into a flat per-slot selector array; the
+// expansion needs to copy values, which generic E cannot do in Blood, so it is
+// skipped. Selection semantics are identical (same distribution, same order).
+pub fn WeightedList.new<E>(move items: Vec<Weighted<E>>) -> WeightedList<E> {
+    let total_weight = WeightedRandom.get_total_weight(items.view_of(), { w => w.weight })
+    WeightedList { items, total_weight }
+}
+
+pub fn WeightedList.is_empty<E>(list: WeightedList<E>) -> bool { list.total_weight == 0 }
+
+pub fn WeightedList.total_weight<E>(list: WeightedList<E>) -> i32 { list.total_weight }
+
+pub fn WeightedList.unwrap<E>(move list: WeightedList<E>) -> Vec<Weighted<E>> { list.items }
+
+// Returns the index of the selected Weighted in the list's items (see
+// get_weighted_item for why the value itself is not returned).
+pub fn WeightedList.get_random<E>(list: WeightedList<E>, mut random: LegacyRandomSource) -> Option<u64> {
+    if list.total_weight == 0 { return .None }
+    let selection = random.next_int_bounded(list.total_weight)
+    let remaining = selection
+    let index: u64 = 0
+    for item in list.items.view_of() {
+        remaining = remaining - item.weight
+        if remaining < 0 { return .Some(index) }
+        index = index + 1
+    }
+    .None
+}
+
+pub fn WeightedList.get_random_or_trap<E>(list: WeightedList<E>, mut random: LegacyRandomSource) -> u64 {
+    assert list.total_weight != 0
+    match list.get_random(mut random) {
+        .Some(index) => index,
+        .None => { assert false; 0 }
+    }
+}
+
+pub fn WeightedList.contains<E: std.Eq>(list: WeightedList<E>, value: E) -> bool {
+    for item in list.items.view_of() {
+        if item.value == value { return true }
+    }
+    false
+}
+
+// Builder (reference's WeightedList.Builder).
+pub struct WeightedListBuilder<E> {
+    items: Vec<Weighted<E>>,
+}
+
+pub fn WeightedList.builder<E>() -> WeightedListBuilder<E> { WeightedListBuilder { items: Vec.new() } }
+
+pub fn WeightedListBuilder.add<E>(mut b: WeightedListBuilder<E>, move item: E) {
+    b.items.push(Weighted.new(move item, 1))
+}
+
+pub fn WeightedListBuilder.add_weighted<E>(mut b: WeightedListBuilder<E>, move item: E, weight: i32) {
+    b.items.push(Weighted.new(move item, weight))
+}
+
+pub fn WeightedListBuilder.build<E>(move b: WeightedListBuilder<E>) -> WeightedList<E> { WeightedList.new(move b.items) }
+
+// -- tests ---------------------------------------------------------------------
+// Goldens generated from OpenJDK 25's java.util.Random (the LCG is identical),
+// with nextDouble using BitRandomSource's float-precision formula.
+
+test "random: legacy sequence matches java, seed 0" {
+    let s = LegacyRandomSource.new(0)
+    assert s.next_int() == -1155484576
+    assert s.next_int() == -723955400
+    assert s.next_int() == 1033096058
+    assert s.next_int() == -1690734402
+    assert s.next_int() == -1557280266
+    assert s.next_int() == 1327362106
+    assert s.next_int() == -1930858313
+    assert s.next_int() == 502539523
+
+    let s2 = LegacyRandomSource.new(0)
+    assert s2.next_long() == -4962768465676381896
+    assert s2.next_long() == 4437113781045784766
+    assert s2.next_long() == -6688467811848818630
+    assert s2.next_long() == -8292973307042192125
+
+    let s3 = LegacyRandomSource.new(0)
+    assert s3.next_float() == 0.73096776
+    assert s3.next_float() == 0.831441
+    assert s3.next_float() == 0.24053639
+    assert s3.next_float() == 0.6063452
+
+    let s4 = LegacyRandomSource.new(0)
+    assert s4.next_double() == 0.7309677600860596
+    assert s4.next_double() == 0.2405364215373993
+    assert s4.next_double() == 0.6374174356460571
+    assert s4.next_double() == 0.5504370331764221
+
+    let s5 = LegacyRandomSource.new(0)
+    assert s5.next_gaussian() == 0.802533092405128
+    assert s5.next_gaussian() == -0.9015462067628177
+    assert s5.next_gaussian() == 2.08092055963207
+}
+
+test "random: legacy sequence matches java, seed 12345" {
+    let s = LegacyRandomSource.new(12345)
+    assert s.next_int() == 1553932502
+    assert s.next_int() == -2090749135
+    assert s.next_int() == -287790814
+    assert s.next_int() == -355989640
+    assert s.next_int() == -716867186
+    assert s.next_int() == 161804169
+    assert s.next_int() == 1402202751
+    assert s.next_int() == 535445604
+
+    let s2 = LegacyRandomSource.new(12345)
+    assert s2.next_long() == 6674089274190705457
+    assert s2.next_long() == -1236052134575208584
+    assert s2.next_long() == -3078921119283744887
+    assert s2.next_long() == 6022414958441676900
+
+    let s3 = LegacyRandomSource.new(12345)
+    assert s3.next_float() == 0.36180305
+    assert s3.next_float() == 0.5132095
+    assert s3.next_float() == 0.9329935
+    assert s3.next_float() == 0.9171147
+
+    let s4 = LegacyRandomSource.new(12345)
+    assert s4.next_double() == 0.3618031144142151
+    assert s4.next_double() == 0.932993471622467
+    assert s4.next_double() == 0.8330913782119751
+    assert s4.next_double() == 0.32647576928138733
+
+    let s5 = LegacyRandomSource.new(12345)
+    assert s5.next_gaussian() == -0.18780901906954553
+    assert s5.next_gaussian() == 0.5884364095777952
+    assert s5.next_gaussian() == 0.9488047255673969
+}
+
+test "random: bounded ints and booleans match java" {
+    let s = LegacyRandomSource.new(0)
+    assert s.next_int_bounded(1000) == 360
+    assert s.next_int_bounded(1000) == 948
+    assert s.next_int_bounded(1000) == 29
+    assert s.next_int_bounded(1000) == 447
+    assert s.next_int_bounded(1000) == 515
+    assert s.next_int_bounded(1000) == 53
+
+    let s2 = LegacyRandomSource.new(12345)
+    assert s2.next_int_bounded(1000) == 251
+    assert s2.next_int_bounded(1000) == 80
+    assert s2.next_int_bounded(1000) == 241
+    assert s2.next_int_bounded(1000) == 828
+
+    // Power-of-two bound takes the multiply-shift path.
+    let s3 = LegacyRandomSource.new(0)
+    assert s3.next_int_bounded(4) == 2
+    assert s3.next_int_bounded(4) == 3
+    assert s3.next_int_bounded(4) == 0
+    assert s3.next_int_bounded(4) == 2
+
+    let s4 = LegacyRandomSource.new(0)
+    assert s4.next_boolean()
+    assert s4.next_boolean()
+    assert !s4.next_boolean()
+    assert s4.next_boolean()
+}
+
+test "random: positional factory from hash of matches java" {
+    // Java: hashCode("hello") = 99162322, factory seed 12345.
+    let f = LegacyPositionalRandomFactory.new(12345)
+    let s = f.from_hash_of("hello")
+    assert s.next_int() == 1079382157
+    assert s.next_int() == 660164064
+}
+
+test "random: weighted list picks by weight" {
+    let b = WeightedList.builder()
+    WeightedListBuilder.add(mut b, "low")
+    WeightedListBuilder.add_weighted(mut b, "high", 100)
+    let list = WeightedListBuilder.build(move b)
+    assert list.total_weight() == 101
+    let s = LegacyRandomSource.new(7)
+    for _ in 0..50 {
+        let idx = list.get_random(mut s).unwrap_or(0)
+        assert idx < 2
+    }
+}

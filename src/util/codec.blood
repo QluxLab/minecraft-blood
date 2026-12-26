@@ -1,0 +1,236 @@
+namespace minecraft.util
+
+// Port of net.minecraft.network.codec.StreamCodec and the primitive codecs of
+// ByteBufCodecs, over std.bytes instead of Netty's ByteBuf.
+//
+// Vanilla pairs StreamCodec<B, V> with a Netty ByteBuf B; the port fixes the
+// buffer to std.bytes.Writer (encode) / std.bytes.Reader (decode) and keeps the
+// value type V. All fixed-width integers and floats are big-endian, matching
+// Netty's ByteBuf.
+//
+// Blood cannot store capturing closures, so map/dispatch/composite are not
+// first-class combinators here: each packet or module composes these primitives
+// in its own encode/decode functions. Consts cannot hold function fields
+// either, so codecs are built by functions (e.g. Vec3.stream_codec()).
+//
+// Call note: Blood 0.0.23 rejects calling a *stored* fn value with a `mut`
+// argument whose type holds a view (`cannot_mutate_immutable_borrow` on
+// std.bytes.Reader), so chained decoding calls the plain functions directly
+// (`read_var_int(mut r)`), not `codec.decode(mut r)`. The encode side works
+// through the struct fields (std.bytes.Writer holds an owned buffer).
+
+pub struct StreamCodec<V> {
+    pub encode: fn(V, mut std.bytes.Writer),
+    pub decode: fn(mut std.bytes.Reader) -> Option<V>,
+}
+
+pub fn StreamCodec.leaf<V>(
+    encode: fn(V, mut std.bytes.Writer),
+    decode: fn(mut std.bytes.Reader) -> Option<V>
+) -> StreamCodec<V> {
+    StreamCodec { encode, decode }
+}
+
+// -- VarInt / VarLong (net.minecraft.network.VarInt, VarLong) ---------------------
+
+pub fn write_var_int(value: i32, mut w: std.bytes.Writer) {
+    let v = value.to_u32()
+    let current = v
+    while (current & 0xFFFFFF80) != 0 {
+        w.push_u8(((current & 127) | 128).to_u8())
+        current = current >> 7
+    }
+    w.push_u8(current.to_u8())
+}
+
+// Accumulates in u64 and truncates to the low 32 bits, which is what Java's
+// int shift-OR does when the five bytes overflow 32 bits.
+pub fn read_var_int(mut r: std.bytes.Reader) -> Option<i32> {
+    let out: u64 = 0
+    let cursor = 0
+    while true {
+        let byte = match r.u8() { .Some(v) => v, .None => return .None }
+        out = out | ((byte & 127).to_u64() << (cursor * 7))
+        cursor = cursor + 1
+        if cursor > 5 { return .None }
+        if (byte & 128) == 0 { break }
+    }
+    .Some((out & 0xFFFFFFFF).to_i32())
+}
+
+pub fn var_int_encode(value: i32, mut w: std.bytes.Writer) { write_var_int(value, mut w) }
+pub fn var_int_decode(mut r: std.bytes.Reader) -> Option<i32> { read_var_int(mut r) }
+
+pub fn var_int_codec() -> StreamCodec<i32> { StreamCodec.leaf(var_int_encode, var_int_decode) }
+
+pub fn write_var_long(value: i64, mut w: std.bytes.Writer) {
+    let current = value.to_u64()
+    while (current & 0xFFFFFFFFFFFFFF80) != 0 {
+        w.push_u8(((current & 127) | 128).to_u8())
+        current = current >> 7
+    }
+    w.push_u8((current & 127).to_u8())
+}
+
+// Java's `long >>> 7` keeps shifting until the sign bits are gone; the u64 loop
+// above stops once the top 7 bits are clear, which is the same point for
+// patterns with the sign extended (matching the reference's termination).
+pub fn read_var_long(mut r: std.bytes.Reader) -> Option<i64> {
+    let out: u64 = 0
+    let cursor: u64 = 0
+    while true {
+        let byte = match r.u8() { .Some(v) => v, .None => return .None }
+        let shift = cursor * 7
+        let part = (byte & 127).to_u64()
+        // Java's `long << n` for n >= 64 yields 0; skip the shift itself, which
+        // would trap on an out-of-bounds shift amount.
+        out = if shift >= 64 { out } else { out | ((part & (std.u64.MAX >> shift)) << shift) }
+        cursor = cursor + 1
+        if cursor > 10 { return .None }
+        if (byte & 128) == 0 { break }
+    }
+    .Some(out.to_i64())
+}
+
+pub fn var_long_encode(value: i64, mut w: std.bytes.Writer) { write_var_long(value, mut w) }
+pub fn var_long_decode(mut r: std.bytes.Reader) -> Option<i64> { read_var_long(mut r) }
+
+pub fn var_long_codec() -> StreamCodec<i64> { StreamCodec.leaf(var_long_encode, var_long_decode) }
+
+// -- UTF-8 strings (net.minecraft.network.Utf8String) ------------------------------
+
+// Java string length counts UTF-16 code units; surrogate pairs count twice.
+pub fn utf16_length(s: str) -> u64 {
+    let total: u64 = 0
+    for c in s.chars() {
+        total = if c > 0xFFFF { total + 2 } else { total + 1 }
+    }
+    total
+}
+
+pub fn utf8_string_encode(s: str, max_length: i32, mut w: std.bytes.Writer) {
+    assert utf16_length(s).to_i64() <= max_length.to_i64()
+    let bytes = std.bytes.of_str(s)
+    assert bytes.len() <= 3 * max_length.to_u64()
+    write_var_int(bytes.len().to_i32(), mut w)
+    w.push_bytes(bytes.view_of())
+}
+
+pub fn utf8_string_decode(mut r: std.bytes.Reader, max_length: i32) -> Option<str> {
+    let size = match read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if size < 0 { return .None }
+    if size.to_u64() > 3 * max_length.to_u64() { return .None }
+    if size.to_u64() > r.remaining() { return .None }
+    let raw = match r.take(size.to_u64()) { .Some(v) => v, .None => return .None }
+    let s = match try std.text.from_utf8_slice(raw) { .Ok(v) => v, .Err(_) => return .None }
+    if utf16_length(s).to_i64() > max_length.to_i64() { return .None }
+    .Some(s)
+}
+
+// The reference's STRING_UTF8 (max 32767 chars) as a ready codec.
+fn string_32767_encode(s: str, mut w: std.bytes.Writer) { utf8_string_encode(s, 32767, mut w) }
+fn string_32767_decode(mut r: std.bytes.Reader) -> Option<str> { utf8_string_decode(mut r, 32767) }
+
+pub fn string_utf8_codec() -> StreamCodec<str> { StreamCodec.leaf(string_32767_encode, string_32767_decode) }
+
+// -- byte arrays (FriendlyByteBuf.readByteArray / writeByteArray) -------------------
+
+pub fn byte_array_encode(v: Vec<u8>, mut w: std.bytes.Writer) {
+    write_var_int(v.len().to_i32(), mut w)
+    w.push_bytes(v.view_of())
+}
+
+pub fn byte_array_decode(mut r: std.bytes.Reader) -> Option<Vec<u8>> {
+    let size = match read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if size < 0 { return .None }
+    if size.to_u64() > r.remaining() { return .None }
+    let raw = match r.take(size.to_u64()) { .Some(v) => v, .None => return .None }
+    .Some(raw.to_vec())
+}
+
+pub fn byte_array_codec() -> StreamCodec<Vec<u8>> { StreamCodec.leaf(byte_array_encode, byte_array_decode) }
+
+pub fn long_array_encode(v: Vec<i64>, mut w: std.bytes.Writer) {
+    write_var_int(v.len().to_i32(), mut w)
+    for x in v.view_of() { w.push_u64_be(x.to_u64()) }
+}
+
+pub fn long_array_decode(mut r: std.bytes.Reader) -> Option<Vec<i64>> {
+    let size = match read_var_int(mut r) { .Some(v) => v, .None => return .None }
+    if size < 0 { return .None }
+    if size.to_u64() > r.remaining() / 8 { return .None }
+    let out: Vec<i64> = Vec.new()
+    for _ in 0..size.to_u64() {
+        let word = match r.u64_be() { .Some(v) => v, .None => return .None }
+        out.push(word.to_i64())
+    }
+    .Some(out)
+}
+
+pub fn long_array_codec() -> StreamCodec<Vec<i64>> { StreamCodec.leaf(long_array_encode, long_array_decode) }
+
+// -- fixed-width primitives (all big-endian, as Netty's ByteBuf) --------------------
+
+pub fn bool_encode(v: bool, mut w: std.bytes.Writer) { w.push_u8(if v { 1 } else { 0 }) }
+pub fn bool_decode(mut r: std.bytes.Reader) -> Option<bool> {
+    let b = r.u8()
+    match b { .Some(v) => .Some(v != 0), .None => .None }
+}
+pub fn bool_codec() -> StreamCodec<bool> { StreamCodec.leaf(bool_encode, bool_decode) }
+
+pub fn i8_encode(v: i8, mut w: std.bytes.Writer) { w.push_u8(v.to_u8()) }
+pub fn i8_decode(mut r: std.bytes.Reader) -> Option<i8> {
+    match r.u8() { .Some(v) => .Some(v.to_i8()), .None => .None }
+}
+pub fn i8_codec() -> StreamCodec<i8> { StreamCodec.leaf(i8_encode, i8_decode) }
+
+pub fn i16_encode(v: i16, mut w: std.bytes.Writer) { w.push_u16_be(v.to_u16()) }
+pub fn i16_decode(mut r: std.bytes.Reader) -> Option<i16> {
+    match r.u16_be() { .Some(v) => .Some(v.to_i16()), .None => .None }
+}
+pub fn i16_codec() -> StreamCodec<i16> { StreamCodec.leaf(i16_encode, i16_decode) }
+
+pub fn i32_encode(v: i32, mut w: std.bytes.Writer) { w.push_u32_be(v.to_u32()) }
+pub fn i32_decode(mut r: std.bytes.Reader) -> Option<i32> {
+    match r.u32_be() { .Some(v) => .Some(v.to_i32()), .None => .None }
+}
+pub fn i32_codec() -> StreamCodec<i32> { StreamCodec.leaf(i32_encode, i32_decode) }
+
+pub fn i64_encode(v: i64, mut w: std.bytes.Writer) { w.push_u64_be(v.to_u64()) }
+pub fn i64_decode(mut r: std.bytes.Reader) -> Option<i64> {
+    match r.u64_be() { .Some(v) => .Some(v.to_i64()), .None => .None }
+}
+pub fn i64_codec() -> StreamCodec<i64> { StreamCodec.leaf(i64_encode, i64_decode) }
+
+pub fn f32_encode(v: f32, mut w: std.bytes.Writer) { w.push_u32_be(v.to_bits()) }
+pub fn f32_decode(mut r: std.bytes.Reader) -> Option<f32> {
+    match r.u32_be() { .Some(v) => .Some(f32.from_bits(v)), .None => .None }
+}
+pub fn f32_codec() -> StreamCodec<f32> { StreamCodec.leaf(f32_encode, f32_decode) }
+
+pub fn f64_encode(v: f64, mut w: std.bytes.Writer) { w.push_u64_be(v.to_bits()) }
+pub fn f64_decode(mut r: std.bytes.Reader) -> Option<f64> {
+    match r.u64_be() { .Some(v) => .Some(f64.from_bits(v)), .None => .None }
+}
+pub fn f64_codec() -> StreamCodec<f64> { StreamCodec.leaf(f64_encode, f64_decode) }
+
+// ROTATION_BYTE: a packed degree byte, as ByteBufCodecs.ROTATION_BYTE.
+pub fn rotation_byte_encode(v: f32, mut w: std.bytes.Writer) { w.push_u8(Mth.pack_degrees(v).to_u8()) }
+pub fn rotation_byte_decode(mut r: std.bytes.Reader) -> Option<f32> {
+    match r.u8() { .Some(v) => .Some(Mth.unpack_degrees(v.to_i8())), .None => .None }
+}
+pub fn rotation_byte_codec() -> StreamCodec<f32> { StreamCodec.leaf(rotation_byte_encode, rotation_byte_decode) }
+
+// OPTIONAL_VAR_INT: 0 means absent, otherwise value + 1.
+pub fn optional_var_int_encode(v: Option<i32>, mut w: std.bytes.Writer) {
+    match v { .Some(x) => write_var_int(std.i32.wrapping_add(x, 1), mut w), .None => write_var_int(0, mut w) }
+}
+pub fn optional_var_int_decode(mut r: std.bytes.Reader) -> Option<Option<i32>> {
+    let raw = read_var_int(mut r)
+    match raw {
+        .None => .None,
+        .Some(0) => .Some(.None),
+        .Some(v) => .Some(.Some(std.i32.wrapping_sub(v, 1))),
+    }
+}
+pub fn optional_var_int_codec() -> StreamCodec<Option<i32>> { StreamCodec.leaf(optional_var_int_encode, optional_var_int_decode) }

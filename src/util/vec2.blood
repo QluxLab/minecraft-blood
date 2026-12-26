@@ -1,0 +1,49 @@
+namespace minecraft.util
+
+// Port of net.minecraft.world.phys.Vec2 (float 2D vector).
+// Java overloads get explicit names: `add_uniform` is the scalar overload.
+
+@derive(Copy, Eq, Show)
+pub struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+pub const Vec2.ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+pub const Vec2.ONE: Vec2 = Vec2 { x: 1.0, y: 1.0 }
+pub const Vec2.UNIT_X: Vec2 = Vec2 { x: 1.0, y: 0.0 }
+pub const Vec2.NEG_UNIT_X: Vec2 = Vec2 { x: -1.0, y: 0.0 }
+pub const Vec2.UNIT_Y: Vec2 = Vec2 { x: 0.0, y: 1.0 }
+pub const Vec2.NEG_UNIT_Y: Vec2 = Vec2 { x: 0.0, y: -1.0 }
+
+pub fn Vec2.new(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+
+pub fn Vec2.scale(v: Vec2, s: f32) -> Vec2 { Vec2 { x: v.x * s, y: v.y * s } }
+
+pub fn Vec2.dot(v: Vec2, other: Vec2) -> f32 { v.x * other.x + v.y * other.y }
+
+pub fn Vec2.add(v: Vec2, rhs: Vec2) -> Vec2 { Vec2 { x: v.x + rhs.x, y: v.y + rhs.y } }
+pub fn Vec2.add_uniform(v: Vec2, value: f32) -> Vec2 { Vec2 { x: v.x + value, y: v.y + value } }
+
+pub fn Vec2.normalized(v: Vec2) -> Vec2 {
+    let dist = Mth.sqrt_f32(v.x * v.x + v.y * v.y)
+    if dist < 1.0e-4 { Vec2.ZERO } else { Vec2 { x: v.x / dist, y: v.y / dist } }
+}
+
+pub fn Vec2.length(v: Vec2) -> f32 { Mth.sqrt_f32(v.x * v.x + v.y * v.y) }
+
+pub fn Vec2.length_squared(v: Vec2) -> f32 { v.x * v.x + v.y * v.y }
+
+pub fn Vec2.distance_to_sqr(v: Vec2, p: Vec2) -> f32 {
+    let xd = p.x - v.x
+    let yd = p.y - v.y
+    xd * xd + yd * yd
+}
+
+pub fn Vec2.negated(v: Vec2) -> Vec2 { Vec2 { x: -v.x, y: -v.y } }
+
+pub fn Vec2.rotate(v: Vec2, angle_radians: f64) -> Vec2 {
+    let cosine = Mth.cos(angle_radians)
+    let sine = Mth.sin(angle_radians)
+    Vec2 { x: v.x * cosine - v.y * sine, y: v.y * cosine + v.x * sine }
+}
