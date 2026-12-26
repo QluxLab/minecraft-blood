@@ -1,0 +1,211 @@
+namespace minecraft.window
+
+// Wire-conversion tests: HostEvents built by hand (the same shapes the
+// pkg/ui shells push), converted through InputBackend, checked against the
+// upstream dispatch semantics.
+
+priv fn host_ev(kind: u32, mods: u32, a: i32, b: i32, t_ns: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a, b, t_ns }
+}
+
+test "key down is a press, auto-repeat is a repeat" {
+    let b = InputBackend.new()
+    b.ingest(host_ev(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0, 10))
+    let evs = b.take_events()
+    assert evs.len() == 1
+    match evs[0] {
+        .KeyPress { event, action } => {
+            assert action == 1
+            assert event.key == ui.KeyIn.Escape
+            assert !event.repeat
+        },
+        _ => assert false,
+    }
+    // MOD_REPEAT bit on the wire (the Linux X11 shell does not set it; macOS/Windows do).
+    b.ingest(host_ev(ui.engine.EV_KEY, ui.engine.MOD_REPEAT, ui.engine.HOST_KEY_ESCAPE, 0, 20))
+    let evs2 = b.take_events()
+    assert evs2.len() == 1
+    match evs2[0] {
+        .KeyPress { event, action } => assert action == -1 && event.repeat,
+        _ => assert false,
+    }
+    // Key up is a release (action 0).
+    b.ingest(host_ev(ui.engine.EV_KEY_UP, 0u32, ui.engine.HOST_KEY_ENTER, 0, 30))
+    let evs3 = b.take_events()
+    assert evs3.len() == 1
+    match evs3[0] {
+        .KeyPress { event, action } => assert action == 0 && event.key == ui.KeyIn.Enter,
+        _ => assert false,
+    }
+    // A non-positive wire key code carries no key: dropped.
+    b.ingest(host_ev(ui.engine.EV_KEY, 0u32, 0, 0, 40))
+    assert b.take_events().len() == 0
+}
+
+test "chord keys arrive as lowercase chars with the normalized modifiers" {
+    let b = InputBackend.new()
+    // Linux/Windows wire: Ctrl is bit 0 (the cmd slot), the chord char is
+    // lowercase ASCII -- Ctrl+K is a = 107 ('k').
+    let ctrl_bits = ui.engine.mac_mod_bits(ui.Mods { cmd: true })
+    b.ingest(host_ev(ui.engine.EV_KEY, ctrl_bits, 107, 0, 10))
+    let evs = b.take_events()
+    assert evs.len() == 1
+    match evs[0] {
+        .KeyPress { event, action } => {
+            assert action == 1
+            assert event.key == ui.KeyIn.Char { ch: 107 }
+            assert event.shortcut == 107
+            assert event.has_control_down()
+            assert event.is_copy() == false
+        },
+        _ => assert false,
+    }
+    // The same wire char with shift still decodes to the lowercase Char key
+    // (upstream shortcutKey is the character; shift breaks the shortcuts).
+    let ctrl_shift = ui.engine.mac_mod_bits(ui.Mods { cmd: true, shift: true })
+    b.ingest(host_ev(ui.engine.EV_KEY, ctrl_shift, 99, 0, 20))
+    let evs2 = b.take_events()
+    assert evs2.len() == 1
+    match evs2[0] {
+        .KeyPress { event } => assert !event.is_copy(),
+        _ => assert false,
+    }
+}
+
+test "typed text becomes character events" {
+    let b = InputBackend.new()
+    b.ingest(host_ev(ui.engine.EV_TEXT, 0u32, 0, 97, 10))
+    let evs = b.take_events()
+    assert evs.len() == 1
+    match evs[0] {
+        .CharTyped { event } => assert event.codepoint == 97,
+        _ => assert false,
+    }
+    // Zero codepoint carries no text: dropped.
+    b.ingest(host_ev(ui.engine.EV_TEXT, 0u32, 0, 0, 20))
+    assert b.take_events().len() == 0
+}
+
+test "mouse buttons decode button, position and modifiers from the wire" {
+    let b = InputBackend.new()
+    // Left: no button bits; right: 1 << BUTTON_SHIFT; middle: 2 << BUTTON_SHIFT.
+    b.ingest(host_ev(ui.engine.EV_DOWN, 0u32, 160, 48, 10))
+    b.ingest(host_ev(ui.engine.EV_UP, (2u32 << ui.engine.BUTTON_SHIFT) | 1u32, 0, 0, 20))
+    let evs = b.take_events()
+    assert evs.len() == 2
+    match evs[0] {
+        .MouseButton { event, action } => {
+            assert action == 1
+            assert event.is_left_mouse()
+            assert event.x == 10.0 && event.y == 3.0
+        },
+        _ => assert false,
+    }
+    match evs[1] {
+        .MouseButton { event, action } => {
+            assert action == 0
+            assert event.is_middle_mouse()
+            assert event.has_control_down()
+        },
+        _ => assert false,
+    }
+}
+
+test "mouse move tracks deltas, skips the first position and leave markers" {
+    let b = InputBackend.new()
+    // First move: position only, zero delta.
+    b.ingest(host_ev(ui.engine.EV_MOVE, 0u32, 16, 32, 10))
+    let evs = b.take_events()
+    assert evs.len() == 1
+    match evs[0] {
+        .MouseMove { x, y, dx, dy } => assert x == 1.0 && y == 2.0 && dx == 0.0 && dy == 0.0,
+        _ => assert false,
+    }
+    // Second move: delta from the previous position.
+    b.ingest(host_ev(ui.engine.EV_MOVE, 0u32, 48, 64, 20))
+    let evs2 = b.take_events()
+    assert evs2.len() == 1
+    match evs2[0] {
+        .MouseMove { dx, dy } => assert dx == 2.0 && dy == 2.0,
+        _ => assert false,
+    }
+    // Pointer-leave marker (negative coordinates): ignored, position kept.
+    b.ingest(host_ev(ui.engine.EV_MOVE, 0u32, -1, -1, 30))
+    assert b.take_events().len() == 0
+    b.ingest(host_ev(ui.engine.EV_MOVE, 0u32, 80, 96, 40))
+    let evs3 = b.take_events()
+    assert evs3.len() == 1
+    match evs3[0] {
+        .MouseMove { dx, dy } => assert dx == 2.0 && dy == 2.0,
+        _ => assert false,
+    }
+}
+
+test "scroll flips the content sign to viewport sign" {
+    let b = InputBackend.new()
+    // Wire: +b is content down / viewport up; +a is content right / viewport left.
+    b.ingest(host_ev(ui.engine.EV_SCROLL, 0u32, 16, 24 * 16, 10))
+    let evs = b.take_events()
+    assert evs.len() == 1
+    match evs[0] {
+        .MouseScroll { x, y } => {
+            assert x == -1.0
+            assert y == -24.0
+        },
+        _ => assert false,
+    }
+}
+
+test "resize, focus, blur and quit convert" {
+    let b = InputBackend.new()
+    b.ingest(host_ev(ui.engine.EV_RESIZE, 0u32, 854 * 16, 480 * 16, 10))
+    b.ingest(host_ev(ui.engine.EV_BLUR, 0u32, 0, 0, 20))
+    b.ingest(host_ev(ui.engine.EV_FOCUS, 0u32, 0, 0, 30))
+    b.ingest(host_ev(ui.engine.EV_QUIT, 0u32, 0, 0, 40))
+    let evs = b.take_events()
+    assert evs.len() == 4
+    match evs[0] {
+        .Resize { width, height } => assert width == 854.0 && height == 480.0,
+        _ => assert false,
+    }
+    match evs[1] { .Focus { focused } => assert !focused, _ => assert false }
+    match evs[2] { .Focus { focused } => assert focused, _ => assert false }
+    match evs[3] { .Quit => assert true, _ => assert false }
+}
+
+test "events without an upstream counterpart are dropped" {
+    let b = InputBackend.new()
+    b.ingest(host_ev(ui.engine.EV_TICK, 0u32, 0, 0, 10))
+    b.ingest(host_ev(ui.engine.EV_MODS, ui.engine.mac_mod_bits(ui.Mods { cmd: true }), 0, 0, 20))
+    b.ingest(host_ev(ui.engine.EV_HOTKEY, 0u32, 1, 0, 30))
+    b.ingest(host_ev(ui.engine.EV_MENU, 0u32, 0, 0, 40))
+    b.ingest(host_ev(ui.engine.EV_PREEDIT, 0u32, 0, 0, 50))
+    b.ingest(host_ev(ui.engine.EV_COMMIT, 0u32, 0, 0, 60))
+    b.ingest(host_ev(ui.engine.EV_A11Y_ACTION, 0u32, 0, 0, 70))
+    assert b.take_events().len() == 0
+    assert b.last_event() is .None
+    assert b.last_label() == "no input yet"
+}
+
+test "the log is a mailbox: take empties it, last survives" {
+    let b = InputBackend.new()
+    b.ingest(host_ev(ui.engine.EV_TEXT, 0u32, 0, 97, 10))
+    b.ingest(host_ev(ui.engine.EV_TEXT, 0u32, 0, 98, 20))
+    let evs = b.take_events()
+    assert evs.len() == 2
+    assert b.take_events().len() == 0
+    match b.last_event() {
+        .Some(.CharTyped { event }) => assert event.codepoint == 98,
+        _ => assert false,
+    }
+    assert b.last_label().contains("b")
+}
+
+test "last label describes the input for the window line" {
+    let b = InputBackend.new()
+    b.ingest(host_ev(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0, 10))
+    assert b.last_label().contains("Escape")
+    assert b.last_label().contains("down")
+    b.ingest(host_ev(ui.engine.EV_TEXT, 0u32, 0, 97, 20))
+    assert b.last_label().contains("a")
+}

@@ -1,0 +1,141 @@
+namespace minecraft.window
+
+// Record-level checks, mirroring InputWithModifiers.java / MouseButtonInfo.java
+// / CharacterEvent.java / PreeditEvent.java semantics.
+
+test "mouse button info keeps SDL button identities" {
+    let left = MouseButtonInfo.new(.Left, ui.Mods {})
+    assert left.is_left_mouse() && !left.is_middle_mouse() && !left.is_right_mouse()
+    let middle = MouseButtonInfo.new(.Middle, ui.Mods { shift: true })
+    assert middle.is_middle_mouse() && !middle.is_left_mouse() && middle.mods.shift
+    let right = MouseButtonInfo.new(.Right, ui.Mods { cmd: true })
+    assert right.is_right_mouse()
+}
+
+test "key event named-key checks mirror the SDL scancodes" {
+    let esc = KeyEvent.new(.Escape, ui.Mods {}, false)
+    assert esc.is_escape() && !esc.is_selection() && !esc.is_confirmation() && !esc.is_cycle_focus()
+    let enter = KeyEvent.new(.Enter, ui.Mods {}, false)
+    assert enter.is_selection() && enter.is_confirmation() && !enter.is_escape()
+    let space = KeyEvent.new(.Space, ui.Mods {}, false)
+    assert space.is_selection() && !space.is_confirmation()
+    assert KeyEvent.new(.Tab, ui.Mods {}, false).is_cycle_focus()
+    assert KeyEvent.new(.Left, ui.Mods {}, false).is_left()
+    assert KeyEvent.new(.Right, ui.Mods {}, false).is_right()
+    assert KeyEvent.new(.Up, ui.Mods {}, false).is_up()
+    assert KeyEvent.new(.Down, ui.Mods {}, false).is_down()
+    assert !KeyEvent.new(.F { n: 1 }, ui.Mods {}, false).is_escape()
+}
+
+test "key event modifier slots read the normalized wire slots" {
+    // pkg/ui normalizes: Ctrl (Linux/Windows) and Cmd (macOS) both land in
+    // the cmd slot; Alt/Option in opt; Super/Win in ctrl.
+    let cs = KeyEvent.new(.Char { ch: 99 }, ui.Mods { cmd: true, shift: true }, false)
+    assert cs.has_control_down() && cs.has_shift_down() && !cs.has_alt_down()
+    let ao = KeyEvent.new(.Char { ch: 99 }, ui.Mods { opt: true }, false)
+    assert ao.has_alt_down() && !ao.has_control_down() && !ao.has_shift_down()
+    let none = KeyEvent.new(.Char { ch: 99 }, ui.Mods {}, false)
+    assert !none.has_control_down() && !none.has_shift_down() && !none.has_alt_down()
+    // The ctrl slot (Super/Win on Linux/Windows) is not "control" upstream-style.
+    let sup = KeyEvent.new(.Char { ch: 99 }, ui.Mods { ctrl: true }, false)
+    assert !sup.has_control_down()
+}
+
+test "key event shortcuts match upstream exactly" {
+    // Ctrl+C copies; shift or alt breaks it (upstream checks !shift && !alt).
+    let copy = KeyEvent.new(.Char { ch: 99 }, ui.Mods { cmd: true }, false)
+    assert copy.is_copy() && !copy.is_paste() && !copy.is_cut() && !copy.is_select_all()
+    let copy_shift = KeyEvent.new(.Char { ch: 99 }, ui.Mods { cmd: true, shift: true }, false)
+    assert !copy_shift.is_copy()
+    let paste = KeyEvent.new(.Char { ch: 118 }, ui.Mods { cmd: true }, false)
+    assert paste.is_paste() && !paste.is_copy()
+    let cut = KeyEvent.new(.Char { ch: 120 }, ui.Mods { cmd: true }, false)
+    assert cut.is_cut()
+    // Select all is 'a' with ctrl and no shift/alt.
+    let sel = KeyEvent.new(.Char { ch: 97 }, ui.Mods { cmd: true }, false)
+    assert sel.is_select_all() && !sel.is_copy()
+    let sel_alt = KeyEvent.new(.Char { ch: 97 }, ui.Mods { cmd: true, opt: true }, false)
+    assert !sel_alt.is_select_all()
+    // No modifier: nothing fires. Named keys carry no shortcut.
+    let plain_a = KeyEvent.new(.Char { ch: 97 }, ui.Mods {}, false)
+    assert !plain_a.is_select_all()
+    let f1 = KeyEvent.new(.F { n: 1 }, ui.Mods { cmd: true }, false)
+    assert !f1.is_copy() && f1.shortcut == 0
+    // Repeat flag passes through.
+    assert KeyEvent.new(.Char { ch: 97 }, ui.Mods {}, true).repeat
+    assert !KeyEvent.new(.Char { ch: 97 }, ui.Mods {}, false).repeat
+}
+
+test "character event chat filter matches StringUtil" {
+    assert CharacterEvent.new(97).is_allowed_chat_character()
+    assert CharacterEvent.new(32).is_allowed_chat_character()
+    assert CharacterEvent.new(0x1F600).is_allowed_chat_character()
+    assert !CharacterEvent.new(31).is_allowed_chat_character()
+    assert !CharacterEvent.new(127).is_allowed_chat_character()
+    assert !CharacterEvent.new(167).is_allowed_chat_character()
+    assert CharacterEvent.new(97).codepoint_as_string() == "a"
+}
+
+test "mouse button event delegates to its info" {
+    let info = MouseButtonInfo.new(.Right, ui.Mods { shift: true })
+    let e = MouseButtonEvent.new(3.5, 7.25, info)
+    assert e.is_right_mouse() && !e.is_left_mouse() && !e.is_middle_mouse()
+    assert e.has_shift_down() && !e.has_control_down() && !e.has_alt_down()
+    assert e.x == 3.5 && e.y == 7.25
+}
+
+test "preedit factory mirrors fromSdlTextEditing" {
+    // Empty text means "no event" (the wire's null).
+    assert PreeditEvent.from_sdl_text_editing("", 0, 0) is .None
+    // No selection: one block, caret clamped to the end when negative.
+    if PreeditEvent.from_sdl_text_editing("abc", -1, 0) is .Some(ev) {
+        assert ev.full_text == "abc" && ev.caret_position == 3 && ev.blocks.len() == 1 && ev.focused_block == 0
+    } else {
+        assert false
+    }
+    if PreeditEvent.from_sdl_text_editing("abc", 99, 0) is .Some(ev) {
+        assert ev.caret_position == 3
+    } else {
+        assert false
+    }
+    // Selection splits into prefix / selected / suffix; the selected block is focused.
+    if PreeditEvent.from_sdl_text_editing("abcdef", 2, 2) is .Some(ev) {
+        assert ev.caret_position == 2
+        assert ev.blocks.len() == 3
+        assert ev.blocks[0] == "ab" && ev.blocks[1] == "cd" && ev.blocks[2] == "ef"
+        assert ev.focused_block == 1
+    } else {
+        assert false
+    }
+    // Selection to the end: no suffix block.
+    if PreeditEvent.from_sdl_text_editing("abcdef", 2, 100) is .Some(ev) {
+        assert ev.blocks.len() == 2
+        assert ev.blocks[0] == "ab" && ev.blocks[1] == "cdef"
+        assert ev.focused_block == 1
+    } else {
+        assert false
+    }
+    // Caret at 0: no prefix block, selection stays focused block 0.
+    if PreeditEvent.from_sdl_text_editing("abcdef", 0, 2) is .Some(ev) {
+        assert ev.blocks.len() == 2
+        assert ev.blocks[0] == "ab" && ev.blocks[1] == "cdef"
+        assert ev.focused_block == 0
+    } else {
+        assert false
+    }
+    // Degenerate selection (end <= caret): whole text, one block.
+    if PreeditEvent.from_sdl_text_editing("abcdef", 6, 2) is .Some(ev) {
+        assert ev.blocks.len() == 1 && ev.blocks[0] == "abcdef" && ev.focused_block == 0
+    } else {
+        assert false
+    }
+    // UTF-8 byte offsets: "\u{e9}" is two bytes; the caret sits on a boundary.
+    if PreeditEvent.from_sdl_text_editing("a\u{e9}bc", 3, 1) is .Some(ev) {
+        assert ev.full_text == "a\u{e9}bc"
+        assert ev.caret_position == 3
+        assert ev.blocks[0] == "a\u{e9}" && ev.blocks[1] == "b" && ev.blocks[2] == "c"
+        assert ev.focused_block == 1
+    } else {
+        assert false
+    }
+}

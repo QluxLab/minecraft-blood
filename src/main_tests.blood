@@ -52,3 +52,44 @@ test "headless frame with the client loop" {
         assert client.frames_run() == 1
     }
 }
+
+priv fn host_ev(kind: u32, mods: u32, a: i32, b: i32, t_ns: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a, b, t_ns }
+}
+
+test "window backend converts host events and Escape still quits" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let sh = ui.Window.headless(ui.tokens.Theme.Dark)
+        let w = ui.Scene.open<Msg>(64, 320.0, 200.0)
+        let text = ui.OutlineText { advance: 8.5 }
+        let state = BootstrapState {}
+        w.input_with(mut state, .Tick { now_ns: 0 }, draw, on)
+        w.invalidate()
+        let _ = w.step_with(state, mut sh, text, draw)
+
+        // A typed 'a' converts to a CharacterEvent; the scene ignores it.
+        let typed = host_ev(ui.engine.EV_TEXT, 0u32, 0, 97, 1_000u64)
+        state.backend.ingest(typed)
+        assert sh.route_event_with(typed, mut w, mut state, draw, on)
+        let evs = state.backend.take_events()
+        assert evs.len() == 1
+        match evs[0] {
+            window.GameInput.CharTyped { event } => assert event.codepoint == 97,
+            _ => assert false,
+        }
+
+        // Escape still quits through the existing binding, ending the loop.
+        let esc = host_ev(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0, 2_000u64)
+        state.backend.ingest(esc)
+        assert !sh.route_event_with(esc, mut w, mut state, draw, on)
+        let evs2 = state.backend.take_events()
+        assert evs2.len() == 1
+        match evs2[0] {
+            window.GameInput.KeyPress { event, action } => {
+                assert action == 1
+                assert event.key == ui.KeyIn.Escape
+            },
+            _ => assert false,
+        }
+    }
+}

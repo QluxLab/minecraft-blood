@@ -1,0 +1,191 @@
+// The wire side of the native event plumbing: the port of the dispatch half
+// of SDLEventHandler.pollEvents and Window.handleEvent (MC 26.4). Upstream
+// polls SDL events and pushes them straight into KeyboardHandler /
+// MouseHandler / Window; the port converts pkg/ui `HostEvent`s into `GameInput`
+// values, logs them in an `InputBackend`, and lets the bootstrap drain the log
+// once per frame. The consumers (keyboard state, mouse grab, double clicks,
+// hotbar scrolling, debug keys) are not ported -- that lands with the GUI and
+// player modules; see AGENTS.md.
+
+namespace minecraft.window
+
+// Game input, one variant per upstream dispatch target:
+// - KeyPress: KeyboardHandler.keyPress, action 1 press / -1 repeat / 0 release
+//   (upstream SDL actions, kept).
+// - CharTyped: textInput -> chat/text-field input.
+// - MouseMove: MouseHandler.onMove, with the per-move delta upstream's
+//   MouseHelper computes from consecutive positions.
+// - MouseButton: MouseHandler.onButton, action 1 down / 0 up.
+// - MouseScroll: MouseHandler.onScroll, viewport-offset sign (+x right, +y
+//   down) like HostEvent.input.
+// - Resize / Focus / Quit: Window.handleEvent's onResize / onFocus /
+//   requestClose.
+// Every variant is Copy so the log stays cheap. PreeditEvent is deliberately
+// not part of this enum: IME text lives in the host FIFO until the chat/text
+// field seam ports.
+@derive(Copy, Eq, Show)
+pub enum GameInput {
+    KeyPress { event: KeyEvent, action: i32 },
+    CharTyped { event: CharacterEvent },
+    MouseMove { x: f32, y: f32, dx: f32, dy: f32 },
+    MouseButton { event: MouseButtonEvent, action: i32 },
+    MouseScroll { x: f32, y: f32 },
+    Resize { width: f32, height: f32 },
+    Focus { focused: bool },
+    Quit,
+}
+
+// Per-frame input mailbox: the events ingested since the last drain, plus the
+// pointer-position tracker (move deltas, first-move ignore, leave-marker
+// skip) and the last event for the bootstrap's live debug line. Not Copy:
+// it owns the event log.
+pub struct InputBackend {
+    priv events: Vec<GameInput>,
+    priv last: Option<GameInput>,
+    priv last_x: f32,
+    priv last_y: f32,
+    priv has_pos: bool,
+}
+
+pub fn InputBackend.new() -> InputBackend {
+    InputBackend { events: [], last: .None, last_x: 0.0, last_y: 0.0, has_pos: false }
+}
+
+// Convert one host event and log it. Pure and total: at most one GameInput per
+// event, never fails. Events with no upstream counterpart are dropped (see
+// host_event_input).
+pub fn InputBackend.ingest(mut b: InputBackend, ev: ui.engine.HostEvent) {
+    let input = host_event_input(mut b, ev)
+    if input is .Some(inp) {
+        b.events.push(inp)
+        b.last = .Some(inp)
+    }
+}
+
+// Hand the log to the caller and reset it (the bootstrap drains it once per
+// frame; see the seam comment in main.blood). The last event is kept.
+pub fn InputBackend.take_events(mut b: InputBackend) -> Vec<GameInput> {
+    let out = b.events.clone()
+    b.events.clear()
+    out
+}
+
+pub fn InputBackend.last_event(b: InputBackend) -> Option<GameInput> {
+    b.last
+}
+
+// The last event as a short label, for the bootstrap's live window line.
+pub fn InputBackend.last_label(b: InputBackend) -> str {
+    match b.last {
+        .None => "no input yet",
+        .Some(inp) => game_input_label(inp),
+    }
+}
+
+// One HostEvent to at most one GameInput. Mirrors what upstream's
+// SDLEventHandler.pollEvents dispatches, on the pkg/ui wire:
+// - EV_KEY (a > 0): key press; MOD_REPEAT bit makes it a repeat (action -1).
+//   Chord characters arrive as lowercase ASCII in `a` (Linux/Windows) or as
+//   the character itself (macOS); mac_key decodes both.
+// - EV_KEY_UP (a > 0): release (action 0). The Linux X11 shell does not emit
+//   these yet; macOS/Windows do.
+// - EV_TEXT (b > 0): typed character (upstream textInput).
+// - EV_DOWN / EV_UP: mouse button; the button rides in mods bits 16-17 and
+//   the position is 1/16-point fixed point, same conversion as HostEvent.input.
+// - EV_MOVE: pointer move; the X11 shell signals pointer leave with negative
+//   coordinates, which are skipped (upstream gets a leave event but its
+//   MouseHelper ignores out-of-window positions).
+// - EV_SCROLL: wheel; content-motion sign on the wire, flipped to viewport
+//   sign (+x right, +y down) exactly like HostEvent.input.
+// - EV_RESIZE / EV_FOCUS / EV_BLUR / EV_QUIT: window events.
+// Dropped, with reasons: EV_TICK (frame time -- the scene consumes it),
+// EV_MODS (pkg/ui wire modifier state; no upstream counterpart), EV_HOTKEY
+// (macOS-registered hotkeys), EV_MENU, EV_A11Y_ACTION (accessibility), and
+// EV_PREEDIT / EV_COMMIT (IME text lives in the host FIFO; the PreeditEvent
+// seam lands with the chat/text fields).
+priv fn host_event_input(mut b: InputBackend, ev: ui.engine.HostEvent) -> Option<GameInput> {
+    if ev.kind == ui.engine.EV_KEY && ev.a > 0 {
+        let event = KeyEvent.new(ui.engine.mac_key(ev.a), ui.engine.mac_mods(ev.mods), (ev.mods & ui.engine.MOD_REPEAT) != 0u32)
+        let action = if event.repeat { -1 } else { 1 }
+        return .Some(.KeyPress { event, action })
+    }
+    if ev.kind == ui.engine.EV_KEY_UP && ev.a > 0 {
+        let event = KeyEvent.new(ui.engine.mac_key(ev.a), ui.engine.mac_mods(ev.mods), false)
+        return .Some(.KeyPress { event, action: 0 })
+    }
+    if ev.kind == ui.engine.EV_TEXT && ev.b > 0 {
+        return .Some(.CharTyped { event: CharacterEvent.new(ev.b.to_u32()) })
+    }
+    if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        let info = MouseButtonInfo.new(ui.engine.button_from_mods(ev.mods), ui.engine.mac_mods(ev.mods))
+        let event = MouseButtonEvent.new(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, info)
+        let action = if ev.kind == ui.engine.EV_DOWN { 1 } else { 0 }
+        return .Some(.MouseButton { event, action })
+    }
+    if ev.kind == ui.engine.EV_MOVE {
+        if ev.a < 0 || ev.b < 0 {
+            return .None
+        }
+        let x = ev.a.to_f32() / 16.0
+        let y = ev.b.to_f32() / 16.0
+        let dx = if b.has_pos { x - b.last_x } else { 0.0 }
+        let dy = if b.has_pos { y - b.last_y } else { 0.0 }
+        b.has_pos = true
+        b.last_x = x
+        b.last_y = y
+        return .Some(.MouseMove { x, y, dx, dy })
+    }
+    if ev.kind == ui.engine.EV_SCROLL {
+        return .Some(.MouseScroll { x: 0.0 - ev.a.to_f32() / 16.0, y: 0.0 - ev.b.to_f32() / 16.0 })
+    }
+    if ev.kind == ui.engine.EV_RESIZE {
+        return .Some(.Resize { width: ev.a.to_f32() / 16.0, height: ev.b.to_f32() / 16.0 })
+    }
+    if ev.kind == ui.engine.EV_FOCUS {
+        return .Some(.Focus { focused: true })
+    }
+    if ev.kind == ui.engine.EV_BLUR {
+        return .Some(.Focus { focused: false })
+    }
+    if ev.kind == ui.engine.EV_QUIT {
+        return .Some(.Quit)
+    }
+    .None
+}
+
+priv fn game_input_label(inp: GameInput) -> str {
+    match inp {
+        .KeyPress { event, action } => {
+            let act = if action == 0 { "up" } else { if action < 0 { "repeat" } else { "down" } }
+            "key ${key_label(event.key)} $act"
+        },
+        .CharTyped { event } => "typed ${char_label(event.codepoint)}",
+        .MouseMove { x, y } => "mouse ${x} ${y}",
+        .MouseButton { event, action } => {
+            let btn = match event.info.button {
+                .Left => "left",
+                .Right => "right",
+                .Middle => "middle",
+            }
+            let act = if action == 0 { "up" } else { "down" }
+            "mouse $btn $act"
+        },
+        .MouseScroll { x, y } => "scroll ${x} ${y}",
+        .Resize { width, height } => "resize ${width}x${height}",
+        .Focus { focused } => if focused { "focus" } else { "blur" },
+        .Quit => "quit",
+    }
+}
+
+priv fn char_label(cp: u32) -> str {
+    std.text.from_scalar(cp)
+}
+
+priv fn key_label(key: ui.KeyIn) -> str {
+    match key {
+        .Char { ch } => std.text.from_scalar(ch),
+        .F { n } => "F$n",
+        .Hotkey { .. } => "hotkey",
+        other => "$other",
+    }
+}
