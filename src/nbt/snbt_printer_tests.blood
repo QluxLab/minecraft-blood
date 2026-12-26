@@ -1,0 +1,73 @@
+namespace minecraft.nbt
+
+test "snbt pretty prints scalar and array tags" {
+    assert pretty_tag_to_string(Tag.End) == ""
+    assert pretty_tag_to_string(Tag.Byte(-1)) == "-1b"
+    assert pretty_tag_to_string(Tag.Short(2)) == "2s"
+    assert pretty_tag_to_string(Tag.Int(-3)) == "-3"
+    assert pretty_tag_to_string(Tag.Long(4)) == "4L"
+    assert pretty_tag_to_string(Tag.Float(10000000.0)) == "1.0E7f"
+    assert pretty_tag_to_string(Tag.Double(0.0001)) == "1.0E-4d"
+    assert pretty_tag_to_string(Tag.String("a b")) == "\"a b\""
+    assert pretty_tag_to_string(Tag.ByteArray([])) == "[B;]"
+    assert pretty_tag_to_string(Tag.ByteArray([1, -2])) == "[B; 1B, -2B]"
+    assert pretty_tag_to_string(Tag.IntArray([])) == "[I;]"
+    assert pretty_tag_to_string(Tag.IntArray([1, -2])) == "[I; 1, -2]"
+    assert pretty_tag_to_string(Tag.LongArray([])) == "[L;]"
+    assert pretty_tag_to_string(Tag.LongArray([1, -2])) == "[L; 1L, -2L]"
+    assert pretty_tag_to_string(Tag.List([])) == "[]"
+    assert pretty_tag_to_string(Tag.empty_compound()) == "{}"
+}
+
+test "snbt pretty prints nested compounds and lists" {
+    let tag = compound_with([
+        ("b", Tag.Int(2)),
+        ("a", Tag.String("x")),
+        ("c", Tag.List([Tag.Int(1), Tag.String("y")])),
+    ])
+    let expected = "{\n    a: \"x\",\n    b: 2,\n    c: [\n        1,\n        \"y\"\n    ]\n}"
+    assert pretty_tag_to_string(tag) == expected
+    assert parse_snbt(expected)? == tag
+}
+
+test "snbt pretty keeps level data paths ordered and inline" {
+    let entry = compound_with([
+        ("state", Tag.Int(1)),
+        ("nbt", Tag.String("n")),
+        ("pos", Tag.String("p")),
+    ])
+    let entity = compound_with([
+        ("pos", Tag.Int(2)),
+        ("blockPos", Tag.Int(1)),
+    ])
+    let palette_entry = compound_with([("a", Tag.Int(1))])
+    let palette_set = compound_with([("b", Tag.Int(2)), ("a", Tag.Int(1))])
+    let tag = compound_with([
+        ("palettes", Tag.List([palette_set])),
+        ("palette", Tag.List([palette_entry])),
+        ("entities", Tag.List([entity])),
+        ("data", Tag.List([entry])),
+        ("size", Tag.List([Tag.Int(1), Tag.Int(2)])),
+        ("author", Tag.String("me")),
+        ("DataVersion", Tag.Int(1)),
+    ])
+    let expected = "{\n    DataVersion: 1,\n    author: \"me\",\n    size: [1, 2],\n    data: [\n        {pos: \"p\", state: 1, nbt: \"n\"}\n    ],\n    entities: [\n        {blockPos: 1, pos: 2}\n    ],\n    palette: [\n        {a: 1}\n    ],\n    palettes: [\n        {\n            a: 1,\n            b: 2\n        }\n    ]\n}"
+    assert pretty_tag_to_string(tag) == expected
+}
+
+test "snbt pretty escapes keys that are not simple" {
+    let tag = compound_with([
+        ("true", Tag.Int(1)),
+        ("a-b", Tag.Int(2)),
+        ("a b", Tag.Int(3)),
+        ("", Tag.Int(4)),
+    ])
+    let expected = "{\n    \"\": 4,\n    \"a b\": 3,\n    a-b: 2,\n    true: 1\n}"
+    assert pretty_tag_to_string(tag) == expected
+}
+
+test "snbt pretty supports custom indentation" {
+    let tag = compound_with([("a", Tag.List([Tag.Int(1), Tag.Int(2)]))])
+    let expected = "{\n  a: [\n    1,\n    2\n  ]\n}"
+    assert pretty_tag_to_string_with(tag, "  ") == expected
+}

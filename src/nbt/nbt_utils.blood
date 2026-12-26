@@ -1,0 +1,574 @@
+namespace minecraft.nbt
+
+// Port of net.minecraft.nbt.NbtUtils: NBT comparison, structure-template
+// packing/unpacking (SNBT world data), block-state string packing, and data
+// version helpers. Block-state registry read/write and component formatting
+// are not ported because the block and component modules do not exist yet.
+
+pub const SNBT_DATA_TAG: str = "data"
+pub const LEGACY_BLOCK_STATE_ID_TAG: str = "Name"
+pub const LEGACY_BLOCKSTATE_PROPERTY_TAG: str = "Properties"
+// SharedConstants.WORLD_VERSION in the 26.4 reference.
+pub const CURRENT_DATA_VERSION: i32 = 5136
+
+const BLOCK_STATE_ID_PROPERTIES_RENAME_VERSION: i32 = 5006
+
+pub fn compare_nbt(expected: Option<Tag>, actual: Option<Tag>, partial_list_matches: bool) -> bool {
+    match expected {
+        .None => true,
+        .Some(expected_tag) => match actual {
+            .None => false,
+            .Some(actual_tag) => compare_present(expected_tag, actual_tag, partial_list_matches),
+        },
+    }
+}
+
+priv fn compare_present(expected: Tag, actual: Tag, partial_list_matches: bool) -> bool {
+    if expected == actual { return true }
+    if expected.tag_type().id() != actual.tag_type().id() { return false }
+    match expected {
+        .Compound(_) => {
+            let expected_entries = match expected.clone() {
+                .Compound(entries) => entries,
+                _ => return false,
+            }
+            let actual_entries = match actual.clone() {
+                .Compound(entries) => entries,
+                _ => return false,
+            }
+            if actual_entries.len() < expected_entries.len() { return false }
+            for key in expected_entries.keys() {
+                let expected_value = match expected_entries.lookup_str(key) {
+                    .Some(value) => value,
+                    .None => continue,
+                }
+                let actual_value = actual_entries.lookup_str(key)
+                if !compare_nbt(.Some(expected_value), actual_value, partial_list_matches) {
+                    return false
+                }
+            }
+            true
+        }
+        .List(_) => {
+            if !partial_list_matches { return expected == actual }
+            let expected_items = match expected.clone() {
+                .List(items) => items,
+                _ => return false,
+            }
+            let actual_items = match actual.clone() {
+                .List(items) => items,
+                _ => return false,
+            }
+            if expected_items.len() == 0 { return actual_items.len() == 0 }
+            if actual_items.len() < expected_items.len() { return false }
+            for i in 0..expected_items.len() {
+                let found = false
+                for j in 0..actual_items.len() {
+                    if compare_nbt(.Some(expected_items[i].clone()), .Some(actual_items[j].clone()), true) {
+                        found = true
+                        break
+                    }
+                }
+                if !found { return false }
+            }
+            true
+        }
+        _ => expected == actual,
+    }
+}
+
+pub fn structure_to_snbt(structure: Tag) -> str fails { NbtError } {
+    let packed = pack_structure_template(structure)?
+    pretty_tag_to_string(packed)
+}
+
+pub fn snbt_to_structure(snbt: str) -> Tag fails { NbtError } {
+    let parsed = parse_snbt_compound(snbt)?
+    unpack_structure_template(parsed)?
+}
+
+pub fn pack_structure_template(snbt: Tag) -> Tag fails { NbtError } {
+    let root = match snbt.clone() {
+        .Compound(entries) => entries,
+        _ => fail NbtError.RootNotCompound,
+    }
+    let template_version = get_data_version(snbt)
+    let palettes = list_of(snbt, "palettes")
+    let palette = match palettes.clone() {
+        .Some(p) => list_get_list_or_empty(p, 0),
+        .None => list_or_empty(snbt, "palette"),
+    }
+    let deflated = Vec.new<Tag>()
+    for i in 0..palette.len() {
+        match palette[i].clone() {
+            .Compound(_) => {
+                let packed = pack_block_state(palette[i].clone(), template_version)?
+                deflated.push(Tag.String(packed))
+            }
+            _ => {}
+        }
+    }
+    root.insert("palette".clone(), Tag.List(deflated.clone()))
+
+    match palettes.clone() {
+        .Some(pals) => {
+            let new_palettes = Vec.new<Tag>()
+            for outer in pals {
+                match outer {
+                    .List(old_palette) => {
+                        let new_palette = std.Map.new<str, Tag>()
+                        for i in 0..old_palette.len() {
+                            let key = list_string_required(deflated.clone(), i, "palette")?
+                            let compound = list_compound_required(old_palette.clone(), i)?
+                            let packed = pack_block_state(compound, template_version)?
+                            new_palette.insert(key, Tag.String(packed))
+                        }
+                        new_palettes.push(Tag.Compound(new_palette))
+                    }
+                    _ => {}
+                }
+            }
+            root.insert("palettes".clone(), Tag.List(new_palettes))
+        }
+        .None => {}
+    }
+
+    match list_of(snbt, "entities") {
+        .Some(old_entities) => {
+            let new_entities = Vec.new<Tag>()
+            for tag in old_entities {
+                match tag {
+                    .Compound(_) => new_entities.push(tag.clone()),
+                    _ => {}
+                }
+            }
+            new_entities.sort_by { a, b => compare_optional_pos_double(a.clone(), b.clone()) }
+            root.insert("entities".clone(), Tag.List(new_entities))
+        }
+        .None => {}
+    }
+
+    let block_data = Vec.new<Tag>()
+    let old_blocks = list_or_empty(snbt, "blocks")
+    for block in old_blocks {
+        match block {
+            .Compound(_) => block_data.push(block.clone()),
+            _ => {}
+        }
+    }
+    block_data.sort_by { a, b => compare_optional_pos_int(a.clone(), b.clone()) }
+    for i in 0..block_data.len() {
+        let state_index = int_or(block_data[i].clone(), "state", 0)
+        let state_name = list_string_at_i32(deflated.clone(), state_index, "state")?
+        let entries = match block_data[i].clone() {
+            .Compound(entries) => entries,
+            _ => continue,
+        }
+        entries.insert("state".clone(), Tag.String(state_name))
+        block_data[i] = Tag.Compound(entries)
+    }
+    root.insert(SNBT_DATA_TAG.clone(), Tag.List(block_data))
+    let _ = root.remove("blocks".clone())
+    Tag.Compound(root)
+}
+
+pub fn unpack_structure_template(template: Tag) -> Tag fails { NbtError } {
+    let root = match template.clone() {
+        .Compound(entries) => entries,
+        _ => fail NbtError.RootNotCompound,
+    }
+    let template_version = get_data_version(template)
+    let packed_palette = list_or_empty(template, "palette")
+    let keys = Vec.new<str>()
+    let palette = std.Map.new<str, Tag>()
+    for i in 0..packed_palette.len() {
+        match packed_palette[i].clone().as_string() {
+            .Some(key) => {
+                if palette.contains_str(key) {
+                    fail NbtError.DuplicatePaletteKey { key: key.clone() }
+                }
+                let unpacked = unpack_block_state(key.clone(), template_version)?
+                palette.insert(key.clone(), unpacked)
+                keys.push(key)
+            }
+            .None => {}
+        }
+    }
+    match list_of(template, "palettes") {
+        .Some(old_palettes) => {
+            let new_palettes = Vec.new<Tag>()
+            for old in old_palettes {
+                let old_entries = match old {
+                    .Compound(entries) => entries,
+                    _ => continue,
+                }
+                let new_palette = Vec.new<Tag>()
+                for j in 0..keys.len() {
+                    let key = keys[j].clone()
+                    let packed = match string_from_compound(old_entries, key) {
+                        .Some(value) => value,
+                        .None => fail NbtError.MissingValue { key: keys[j].clone() },
+                    }
+                    new_palette.push(unpack_block_state(packed, template_version)?)
+                }
+                new_palettes.push(Tag.List(new_palette))
+            }
+            root.insert("palettes".clone(), Tag.List(new_palettes))
+            let _ = root.remove("palette".clone())
+        }
+        .None => {
+            let palette_list = Vec.new<Tag>()
+            for key in keys {
+                match palette.lookup_str(key) {
+                    .Some(value) => palette_list.push(value),
+                    .None => {}
+                }
+            }
+            root.insert("palette".clone(), Tag.List(palette_list))
+        }
+    }
+    match list_of(template, "data") {
+        .Some(data_list) => {
+            let palette_to_id = std.Map.new<str, i32>()
+            for i in 0..packed_palette.len() {
+                let state_name = match packed_palette[i].clone().as_string() {
+                    .Some(name) => name,
+                    .None => fail NbtError.MissingValue { key: "palette".clone() },
+                }
+                palette_to_id.insert(state_name, i.to_i32())
+            }
+            let blocks = Vec.new<Tag>()
+            for item in data_list {
+                let entries = match item.clone() {
+                    .Compound(entries) => entries.clone(),
+                    _ => fail NbtError.MissingCompound,
+                }
+                let state_name = match string_from_compound(entries, "state") {
+                    .Some(name) => name,
+                    .None => fail NbtError.MissingValue { key: "state".clone() },
+                }
+                let state_id = match palette_to_id.lookup_str(state_name) {
+                    .Some(id) => id,
+                    .None => fail NbtError.MissingPaletteEntry { state: state_name.clone() },
+                }
+                entries.insert("state".clone(), Tag.Int(state_id))
+                blocks.push(Tag.Compound(entries))
+            }
+            root.insert("blocks".clone(), Tag.List(blocks))
+            let _ = root.remove(SNBT_DATA_TAG.clone())
+        }
+        .None => {}
+    }
+    Tag.Compound(root)
+}
+
+pub fn pack_block_state(compound: Tag, version: i32) -> str fails { NbtError } {
+    let id_tag = if version >= BLOCK_STATE_ID_PROPERTIES_RENAME_VERSION { "id" } else { "Name" }
+    let properties_tag = if version >= BLOCK_STATE_ID_PROPERTIES_RENAME_VERSION { "properties" } else { "Properties" }
+    let name = match string_of(compound, id_tag) {
+        .Some(value) => value,
+        .None => fail NbtError.MissingValue { key: id_tag.clone() },
+    }
+    let builder = name
+    match compound_of(compound, properties_tag) {
+        .Some(properties) => {
+            let keys = properties.keys()
+            keys.sort_by(|a, b| std.text.cmp(a, b))
+            let key_values = ""
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                let value = match properties.lookup_str(key) {
+                    .Some(tag) => match tag.as_string() {
+                        .Some(text) => text,
+                        .None => fail NbtError.MissingValue { key: keys[i].clone() },
+                    },
+                    .None => fail NbtError.MissingValue { key: keys[i].clone() },
+                }
+                if i > 0 { key_values.push(",") }
+                key_values.push(keys[i].clone())
+                key_values.push(":")
+                key_values.push(value)
+            }
+            builder.push("{")
+            builder.push(key_values)
+            builder.push("}")
+        }
+        .None => {}
+    }
+    builder
+}
+
+pub fn unpack_block_state(compound: str, version: i32) -> Tag fails { NbtError } {
+    let properties = std.Map.new<str, Tag>()
+    let open = find_byte(compound, 0x7B, 0)
+    let name = match open {
+        .Some(open_index) => compound[0..open_index].clone(),
+        .None => compound.clone(),
+    }
+    match open {
+        .Some(open_index) => {
+            if open_index + 2 <= compound.len() {
+                match find_byte(compound, 0x7D, open_index) {
+                    .Some(close_index) => {
+                        let values = compound[open_index + 1..close_index].clone()
+                        parse_property_list(values, mut properties)
+                    }
+                    .None => fail NbtError.InvalidBlockState,
+                }
+            }
+        }
+        .None => {}
+    }
+
+    let result = std.Map.new<str, Tag>()
+    if version >= BLOCK_STATE_ID_PROPERTIES_RENAME_VERSION {
+        result.insert("id".clone(), Tag.String(name))
+        if properties.len() > 0 {
+            result.insert("properties".clone(), Tag.Compound(properties.clone()))
+        }
+    } else {
+        result.insert(LEGACY_BLOCK_STATE_ID_TAG.clone(), Tag.String(name))
+        if properties.len() > 0 {
+            result.insert(LEGACY_BLOCKSTATE_PROPERTY_TAG.clone(), Tag.Compound(properties.clone()))
+        }
+    }
+    Tag.Compound(result)
+}
+
+pub fn add_current_data_version(tag: Tag) -> Tag fails { NbtError } {
+    add_data_version(tag, CURRENT_DATA_VERSION)?
+}
+
+pub fn add_data_version(tag: Tag, version: i32) -> Tag fails { NbtError } {
+    let entries = match tag {
+        .Compound(entries) => entries.clone(),
+        _ => fail NbtError.RootNotCompound,
+    }
+    entries.insert("DataVersion".clone(), Tag.Int(version))
+    Tag.Compound(entries)
+}
+
+pub fn get_data_version(tag: Tag) -> i32 {
+    get_data_version_or(tag, -1)
+}
+
+pub fn get_data_version_or(tag: Tag, default: i32) -> i32 {
+    int_or(tag, "DataVersion", default)
+}
+
+priv fn find_byte(s: str, target: u8, start: u64) -> Option<u64> {
+    let i = start
+    while i < s.len() {
+        if s.byte(i) == target { return .Some(i) }
+        i = i + 1
+    }
+    .None
+}
+
+priv fn parse_property_list(values: str, mut properties: std.Map<str, Tag>) {
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= values.len() {
+        if i == values.len() || values.byte(i) == 0x2C {
+            let part = values[start..i].clone()
+            parse_property_pair(part, mut properties)
+            start = i + 1
+        }
+        i = i + 1
+    }
+}
+
+priv fn parse_property_pair(part: str, mut properties: std.Map<str, Tag>) {
+    match find_byte(part, 0x3A, 0) {
+        .Some(colon) => {
+            let key = part[0..colon].clone()
+            let value = part[colon + 1..part.len()].clone()
+            properties.insert(key, Tag.String(value))
+        }
+        .None => {}
+    }
+}
+
+priv fn int_or(tag: Tag, name: str, default: i32) -> i32 {
+    match tag.get(name) {
+        .Some(value) => match value.as_int() {
+            .Some(number) => number,
+            .None => default,
+        },
+        .None => default,
+    }
+}
+
+priv fn double_or(tag: Tag, name: str, default: f64) -> f64 {
+    match tag.get(name) {
+        .Some(value) => match value.as_double() {
+            .Some(number) => number,
+            .None => default,
+        },
+        .None => default,
+    }
+}
+
+priv fn string_of(tag: Tag, name: str) -> Option<str> {
+    match tag.get(name) {
+        .Some(value) => value.as_string(),
+        .None => .None,
+    }
+}
+
+priv fn compound_of(tag: Tag, name: str) -> Option<std.Map<str, Tag>> {
+    match tag.get(name) {
+        .Some(value) => match value {
+            .Compound(entries) => .Some(entries.clone()),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn list_of(tag: Tag, name: str) -> Option<Vec<Tag>> {
+    match tag.get(name) {
+        .Some(value) => match value {
+            .List(items) => .Some(items.clone()),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn list_or_empty(tag: Tag, name: str) -> Vec<Tag> {
+    match list_of(tag, name) {
+        .Some(items) => items,
+        .None => Vec.new<Tag>(),
+    }
+}
+
+priv fn list_get_list_or_empty(items: Vec<Tag>, index: u64) -> Vec<Tag> {
+    if index < items.len() {
+        match items[index].clone() {
+            .List(inner) => inner,
+            _ => Vec.new<Tag>(),
+        }
+    } else {
+        Vec.new<Tag>()
+    }
+}
+
+priv fn list_string_required(items: Vec<Tag>, index: u64, what: str) -> str fails { NbtError } {
+    if index >= items.len() {
+        fail NbtError.MissingValue { key: what.clone() }
+    }
+    match items[index].clone().as_string() {
+        .Some(value) => value,
+        .None => fail NbtError.MissingValue { key: what.clone() },
+    }
+}
+
+priv fn list_string_at_i32(items: Vec<Tag>, index: i32, what: str) -> str fails { NbtError } {
+    if index < 0 {
+        fail NbtError.MissingValue { key: what.clone() }
+    }
+    list_string_required(items, index.to_u64(), what)?
+}
+
+priv fn list_compound_required(items: Vec<Tag>, index: u64) -> Tag fails { NbtError } {
+    if index >= items.len() { fail NbtError.MissingCompound }
+    match items[index].clone() {
+        .Compound(_) => items[index].clone(),
+        _ => fail NbtError.MissingCompound,
+    }
+}
+
+priv fn string_from_compound(entries: std.Map<str, Tag>, key: str) -> Option<str> {
+    match entries.lookup_str(key) {
+        .Some(value) => value.as_string(),
+        .None => .None,
+    }
+}
+
+priv fn list_int_or(items: Vec<Tag>, index: u64, default: i32) -> i32 {
+    if index < items.len() {
+        match items[index].clone().as_int() {
+            .Some(value) => value,
+            .None => default,
+        }
+    } else {
+        default
+    }
+}
+
+priv fn list_double_or(items: Vec<Tag>, index: u64, default: f64) -> f64 {
+    if index < items.len() {
+        match items[index].clone().as_double() {
+            .Some(value) => value,
+            .None => default,
+        }
+    } else {
+        default
+    }
+}
+
+priv fn compare_optional_pos_int(a: Tag, b: Tag) -> std.Ordering {
+    match list_of(a, "pos") {
+        .None => match list_of(b, "pos") {
+            .None => .Equal,
+            .Some(_) => .Greater,
+        },
+        .Some(left) => match list_of(b, "pos") {
+            .None => .Less,
+            .Some(right) => compare_pos_int(left, right),
+        },
+    }
+}
+
+priv fn compare_optional_pos_double(a: Tag, b: Tag) -> std.Ordering {
+    match list_of(a, "pos") {
+        .None => match list_of(b, "pos") {
+            .None => .Equal,
+            .Some(_) => .Greater,
+        },
+        .Some(left) => match list_of(b, "pos") {
+            .None => .Less,
+            .Some(right) => compare_pos_double(left, right),
+        },
+    }
+}
+
+priv fn compare_pos_int(left: Vec<Tag>, right: Vec<Tag>) -> std.Ordering {
+    std.Ordering.then(
+        list_int_or(left, 1, 0).cmp(list_int_or(right, 1, 0)),
+        std.Ordering.then(
+            list_int_or(left, 0, 0).cmp(list_int_or(right, 0, 0)),
+            list_int_or(left, 2, 0).cmp(list_int_or(right, 2, 0)),
+        ),
+    )
+}
+
+priv fn compare_pos_double(left: Vec<Tag>, right: Vec<Tag>) -> std.Ordering {
+    std.Ordering.then(
+        compare_double(list_double_or(left, 1, 0.0), list_double_or(right, 1, 0.0)),
+        std.Ordering.then(
+            compare_double(list_double_or(left, 0, 0.0), list_double_or(right, 0, 0.0)),
+            compare_double(list_double_or(left, 2, 0.0), list_double_or(right, 2, 0.0)),
+        ),
+    )
+}
+
+priv fn compare_double(a: f64, b: f64) -> std.Ordering {
+    if a < b { return .Less }
+    if a > b { return .Greater }
+    if std.f64.is_nan(a) {
+        if std.f64.is_nan(b) { return .Equal }
+        return .Greater
+    }
+    if std.f64.is_nan(b) { return .Less }
+    let a_bits = std.f64.to_bits(a)
+    let b_bits = std.f64.to_bits(b)
+    if a_bits == b_bits {
+        .Equal
+    } else if (a_bits & 0x8000000000000000) != 0 {
+        .Less
+    } else {
+        .Greater
+    }
+}

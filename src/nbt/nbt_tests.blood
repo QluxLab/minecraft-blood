@@ -1,0 +1,429 @@
+namespace minecraft.nbt
+
+test "empty compound round-trips with exact bytes" {
+    let tag = Tag.empty_compound()
+    let bytes = write_nbt(tag)?
+    assert bytes == [10, 0, 0, 0]
+    let read = read_nbt(bytes)?
+    assert read == Tag.empty_compound()
+}
+
+test "all tag kinds survive a binary round trip" {
+    let entries: Vec<(str, Tag)> = [
+        ("byte", Tag.Byte(-12)),
+        ("short", Tag.Short(-1234)),
+        ("int", Tag.Int(-123456)),
+        ("long", Tag.Long(-1234567890123)),
+        ("float", Tag.Float(1.5)),
+        ("double", Tag.Double(-2.25)),
+        ("byte_array", Tag.ByteArray([-1, 0, 1, 127])),
+        ("string", Tag.String("hello")),
+        ("list", Tag.List([Tag.Int(1), Tag.Int(2), Tag.Int(3)])),
+        ("int_array", Tag.IntArray([-1, 0, 1])),
+        ("long_array", Tag.LongArray([-1, 0, 1])),
+    ]
+    let root = compound_with(entries)
+    let bytes = write_nbt(root)?
+    assert read_nbt(bytes)? == root
+    assert read_unnamed_tag(bytes)? == root
+    let any_bytes = write_any_tag(root)?
+    assert read_any_tag(any_bytes)? == root
+}
+
+test "mixed lists are written through compound wrappers" {
+    let mixed = Tag.List([Tag.Int(1), Tag.String("two"), Tag.Byte(3)])
+    let bytes = write_any_tag(mixed)?
+    assert bytes[0] == 9
+    assert bytes[1] == 10
+    assert bytes[6] == 3
+    let read = read_any_tag(bytes)?
+    assert read == mixed
+
+    let wrapper = compound_with([("", Tag.Int(7))])
+    let list = Tag.List([wrapper])
+    let encoded = write_any_tag(list)?
+    assert read_any_tag(encoded)? == list
+}
+
+test "empty list writes element type zero" {
+    let list = Tag.List(Vec.new<Tag>())
+    let bytes = write_any_tag(list)?
+    assert bytes == [9, 0, 0, 0, 0, 0]
+    assert read_any_tag(bytes)? == list
+}
+
+test "modified utf8 handles NUL, unicode and supplementary scalars" {
+    let nul = std.text.from_scalar(0)
+    let emoji = std.text.from_scalar(0x1F600)
+    let s = "a${nul}b\u{e9}${emoji}"
+    let tag = Tag.String(s)
+    let bytes = write_any_tag(tag)?
+    assert read_any_tag(bytes)? == tag
+
+    let nul_bytes = write_any_tag(Tag.String(nul))?
+    assert nul_bytes == [8, 0, 2, 0xC0, 0x80]
+    let emoji_bytes = write_any_tag(Tag.String(emoji))?
+    assert emoji_bytes == [8, 0, 6, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]
+}
+
+test "modified utf8 rejects malformed sequences" {
+    let r = try read_any_tag([8, 0, 1, 0x80])
+    assert r is .Err(NbtError.InvalidString { .. })
+    let r2 = try read_any_tag([8, 0, 3, 0xE0, 0x80, 0x41])
+    assert r2 is .Err(NbtError.InvalidString { .. })
+    let r3 = try read_any_tag([8, 0, 2, 0x41])
+    assert r3 is .Err(NbtError.UnexpectedEof)
+}
+
+test "string write limit and root fallback" {
+    let long = std.text.repeat("a", 65536)
+    let r = try write_any_tag(Tag.String(long.clone()))
+    assert r is .Err(NbtError.StringTooLong { .. })
+    let bytes = write_unnamed_tag_with_fallback(Tag.String(long.clone()))?
+    assert read_unnamed_tag(bytes)? == Tag.String("")
+
+    let compound = compound_with([("s", Tag.String(long.clone()))])
+    let packed = write_nbt(compound)?
+    assert read_nbt(packed)? == compound_with([("s", Tag.String(""))])
+}
+
+test "accounter charges reference sizes" {
+    let root = compound_with([("a", Tag.Byte(1))])
+    let bytes = write_nbt(root)?
+    let acc = NbtAccounter.create(1000)
+    let parsed = read_nbt_with(bytes, mut acc)?
+    assert parsed == root
+    assert acc.usage() == 48 + 30 + 36 + 9
+    assert acc.depth() == 0
+
+    let tiny = NbtAccounter.create(122)
+    let r = try read_nbt_with(bytes, mut tiny)
+    assert r is .Err(NbtError.TooBig { .. })
+
+    let list = Tag.List([Tag.Int(1), Tag.Int(2)])
+    let list_bytes = write_any_tag(list)?
+    let list_acc = NbtAccounter.create(1000)
+    assert read_any_tag_with(list_bytes, mut list_acc)? == list
+    assert list_acc.usage() == 36 + 4 + 4 + 12 + 12
+    assert list_acc.depth() == 0
+}
+
+test "nested duplicates do not double-charge map slots" {
+    let bytes: [u8] = [10, 0, 0, 1, 0, 1, 0x61, 1, 1, 0, 1, 0x61, 2, 0]
+    let acc = NbtAccounter.create(10000)
+    let tag = read_nbt_with(bytes, mut acc)?
+    assert tag == compound_with([("a", Tag.Byte(2))])
+    // 48 compound + 2 * (28 + 2 key + 9 byte) + 36 once
+    assert acc.usage() == 48 + 2 * (28 + 2 + 9) + 36
+}
+
+test "reader enforces depth and list/type validation" {
+    let shallow = NbtAccounter.with_depth(10000, 1)
+    let bytes = write_nbt(compound_with([("x", Tag.Compound(std.Map.new<str, Tag>()))]))?
+    let r = try read_nbt_with(bytes, mut shallow)
+    assert r is .Err(NbtError.DepthExceeded { .. })
+    assert shallow.depth() == 0
+
+    let r0 = try read_any_tag([9, 0, 0, 0, 0, 1])
+    assert r0 is .Err(NbtError.MissingListType)
+    let r1 = try read_any_tag([9, 1, 0xFF, 0xFF, 0xFF, 0xFF])
+    assert r1 is .Err(NbtError.NegativeListLength { .. })
+    let r2 = try read_any_tag([13])
+    assert r2 is .Err(NbtError.InvalidTagType { id: 13 })
+    let r3 = try read_any_tag([7, 0xFF, 0xFF, 0xFF, 0xFF])
+    assert r3 is .Err(NbtError.NegativeSize { .. })
+    let r4 = try read_nbt([8, 0, 0, 0, 1, 0x41])
+    assert r4 is .Err(NbtError.RootNotCompound)
+}
+
+test "compressed round trip and corrupted input" {
+    let root = compound_with([("answer", Tag.Int(42)), ("text", Tag.String("hello"))])
+    let compressed = write_compressed_nbt(root)?
+    assert compressed.len() > 4
+    assert read_compressed_nbt(compressed)? == root
+    let r = try read_compressed_nbt([1, 2, 3, 4])
+    assert r is .Err(NbtError.CompressionFailed)
+}
+
+test "string visitor matches compact snbt syntax" {
+    assert tag_to_string(Tag.End) == "END"
+    assert tag_to_string(Tag.Byte(-1)) == "-1b"
+    assert tag_to_string(Tag.Short(42)) == "42s"
+    assert tag_to_string(Tag.Int(42)) == "42"
+    assert tag_to_string(Tag.Long(42)) == "42L"
+    assert tag_to_string(Tag.Float(1.0)) == "1.0f"
+    assert tag_to_string(Tag.Double(1.0)) == "1.0d"
+    assert tag_to_string(Tag.ByteArray([1, -2])) == "[B;1B,-2B]"
+    assert tag_to_string(Tag.IntArray([1, -2])) == "[I;1,-2]"
+    assert tag_to_string(Tag.LongArray([1, 2])) == "[L;1L,2L]"
+    assert tag_to_string(Tag.List([Tag.Int(1), Tag.Byte(2)])) == "[1,2b]"
+    assert tag_to_string(Tag.String("hello")) == "\"hello\""
+    assert tag_to_string(Tag.String("it's")) == "\"it's\""
+    assert tag_to_string(Tag.String("say \"hi\"")) == "'say \"hi\"'"
+    assert tag_to_string(Tag.String("a'b\"c")) == "\"a'b\\\"c\""
+    assert tag_to_string(Tag.String("line\nend")) == "\"line\\nend\""
+}
+
+test "string visitor escapes controls and quotes keys" {
+    let nul = std.text.from_scalar(0)
+    let vt = std.text.from_scalar(0x0B)
+    assert quote_and_escape(nul) == "\"\\x00\""
+    assert quote_and_escape(vt) == "\"\\x0B\""
+    assert quote_and_escape("a\\b") == "\"a\\\\b\""
+    let tag = compound_with([
+        ("b", Tag.Int(2)),
+        ("a", Tag.Int(1)),
+        ("minecraft:foo", Tag.Int(3)),
+        ("true", Tag.Int(4)),
+        ("a-b", Tag.Int(5)),
+    ])
+    assert tag_to_string(tag) == "{a:1,a-b:5,b:2,\"minecraft:foo\":3,\"true\":4}"
+    assert tag_to_string(compound_with([("", Tag.Int(0))])) == "{\"\":0}"
+}
+
+test "java float text thresholds and special values" {
+    assert java_f64_text(0.0) == "0.0"
+    assert java_f64_text(-0.0) == "-0.0"
+    assert java_f64_text(1.5) == "1.5"
+    assert java_f64_text(0.001) == "0.001"
+    assert java_f64_text(0.000999) == "9.99E-4"
+    assert java_f64_text(1.0e-4) == "1.0E-4"
+    assert java_f64_text(1.0e7) == "1.0E7"
+    assert java_f64_text(9999999.0) == "9999999.0"
+    assert java_f64_text(1.0e20) == "1.0E20"
+    assert java_f64_text(1.23e20) == "1.23E20"
+    assert java_f64_text(-1.0e20) == "-1.0E20"
+    assert java_f64_text(std.f64.INFINITY) == "Infinity"
+    assert java_f64_text(std.f64.NEG_INFINITY) == "-Infinity"
+    assert java_f64_text(std.f64.NAN) == "NaN"
+    assert java_f32_text(1.0e7) == "1.0E7"
+    assert java_f32_text(0.0001) == "1.0E-4"
+    assert java_f32_text(std.f32.NAN) == "NaN"
+}
+
+test "numeric tag conversions follow java truncation and saturation" {
+    assert Tag.Byte(-1).as_int() is .Some(-1)
+    assert Tag.Int(257).as_byte() is .Some(1)
+    assert Tag.Long(65537).as_short() is .Some(1)
+    assert Tag.Float(-0.1).as_int() is .Some(-1)
+    assert Tag.Double(1.9).as_long() is .Some(1)
+    assert Tag.Double(-1.9).as_long() is .Some(-2)
+    assert Tag.Double(1.0e30).as_int() is .Some(2147483647)
+    assert Tag.Double(-1.0e30).as_long() is .Some(-9223372036854775808)
+    assert Tag.Float(std.f32.NAN).as_int() is .Some(0)
+    assert Tag.String("x").as_int() is .None
+}
+
+test "tag type metadata and mapping cover all kinds" {
+    let types: Vec<TagType> = [
+        TagType.End, TagType.Byte, TagType.Short, TagType.Int, TagType.Long,
+        TagType.Float, TagType.Double, TagType.ByteArray, TagType.String,
+        TagType.List, TagType.Compound, TagType.IntArray, TagType.LongArray,
+    ]
+    let names: Vec<str> = [
+        "END", "BYTE", "SHORT", "INT", "LONG", "FLOAT", "DOUBLE",
+        "BYTE[]", "STRING", "LIST", "COMPOUND", "INT[]", "LONG[]",
+    ]
+    let pretty: Vec<str> = [
+        "TAG_End", "TAG_Byte", "TAG_Short", "TAG_Int", "TAG_Long",
+        "TAG_Float", "TAG_Double", "TAG_Byte_Array", "TAG_String",
+        "TAG_List", "TAG_Compound", "TAG_Int_Array", "TAG_Long_Array",
+    ]
+    for i in 0..types.len() {
+        assert types[i].id() == i.to_u8()
+        assert types[i].name() == names[i]
+        assert types[i].pretty_name() == pretty[i]
+        assert TagType.from_id(i.to_u8()) == .Some(types[i])
+    }
+    assert TagType.from_id(13) == .None
+
+    let tags: Vec<(TagType, Tag)> = [
+        (TagType.End, Tag.End),
+        (TagType.Byte, Tag.Byte(1)),
+        (TagType.Short, Tag.Short(1)),
+        (TagType.Int, Tag.Int(1)),
+        (TagType.Long, Tag.Long(1)),
+        (TagType.Float, Tag.Float(1.0)),
+        (TagType.Double, Tag.Double(1.0)),
+        (TagType.ByteArray, Tag.ByteArray([1])),
+        (TagType.String, Tag.String("x")),
+        (TagType.List, Tag.List([Tag.Int(1)])),
+        (TagType.Compound, Tag.empty_compound()),
+        (TagType.IntArray, Tag.IntArray([1])),
+        (TagType.LongArray, Tag.LongArray([1])),
+    ]
+    for (expected_type, tag) in tags {
+        assert tag.tag_type() == expected_type
+        assert tag.id() == expected_type.id()
+    }
+}
+
+test "tag accessors, utf16 lengths and size metadata" {
+    let emoji = std.text.from_scalar(0x1F600)
+    assert utf16_len("") == 0
+    assert utf16_len("abc") == 3
+    assert utf16_len("é") == 1
+    assert utf16_len(emoji) == 2
+
+    assert Tag.End.size_in_bytes() == 8
+    assert Tag.Byte(1).size_in_bytes() == 9
+    assert Tag.Short(1).size_in_bytes() == 10
+    assert Tag.Int(1).size_in_bytes() == 12
+    assert Tag.Long(1).size_in_bytes() == 16
+    assert Tag.Float(1.0).size_in_bytes() == 12
+    assert Tag.Double(1.0).size_in_bytes() == 16
+    assert Tag.ByteArray([1, 2, 3]).size_in_bytes() == 27
+    assert Tag.String("abc").size_in_bytes() == 42
+    assert Tag.String(emoji).size_in_bytes() == 40
+    assert Tag.List([Tag.Int(1), Tag.Byte(2)]).size_in_bytes() == 65
+    assert Tag.IntArray([1, 2]).size_in_bytes() == 32
+    assert Tag.LongArray([1, 2]).size_in_bytes() == 40
+    let one_entry = compound_with([("a", Tag.Byte(1))])
+    assert one_entry.size_in_bytes() == 123
+
+    let root = compound_with([
+        ("i", Tag.Int(5)),
+        ("s", Tag.String("abc")),
+        ("yes", Tag.Byte(1)),
+        ("no", Tag.Byte(0)),
+        ("nan", Tag.Float(std.f32.NAN)),
+    ])
+    assert root.has("i")
+    assert !root.has("missing")
+    assert root.get("i") == .Some(Tag.Int(5))
+    assert root.get("missing") is .None
+    assert Tag.Int(1).has("i") == false
+    assert Tag.Int(1).get("i") is .None
+    assert root.get("s") is .Some(Tag.String("abc"))
+    assert root.get("nope") is .None
+    assert root.has("nope") == false
+    let dup = compound_with([("a", Tag.Int(1)), ("a", Tag.Int(2))])
+    assert dup.get("a") == .Some(Tag.Int(2))
+
+    assert Tag.String("abc").as_string() is .Some("abc")
+    assert Tag.Int(1).as_string() is .None
+    assert Tag.Float(std.f32.NAN).as_bool() is .Some(true)
+    assert Tag.Float(0.0).as_bool() is .Some(false)
+    assert Tag.Double(-0.0).as_bool() is .Some(false)
+    assert Tag.Short(-1).as_bool() is .Some(true)
+    assert Tag.Int(0).as_bool() is .Some(false)
+    assert Tag.Long(1).as_bool() is .Some(true)
+    assert Tag.String("true").as_bool() is .None
+    assert Tag.Int(3).as_float() == .Some(3.0)
+    assert Tag.Float(1.5).as_double() == .Some(1.5)
+    assert Tag.Double(1.5).as_float() == .Some(1.5)
+    assert Tag.String("1").as_double() is .None
+    assert Tag.Short(300).as_byte() is .Some(44)
+    assert Tag.Long(257).as_byte() is .Some(1)
+    assert Tag.Double(300.0).as_byte() is .Some(127)
+    assert Tag.Double(-40000.0).as_short() is .Some(-32768)
+    assert Tag.Double(-0.1).as_int() is .Some(-1)
+    assert Tag.Float(1.5).as_short() is .Some(1)
+}
+
+test "accounter helpers track quota, usage and depth" {
+    assert DEFAULT_NBT_QUOTA == 2097152
+    assert UNCOMPRESSED_NBT_QUOTA == 104857600
+    assert MAX_STACK_DEPTH == 512
+    assert NbtAccounter.default_quota().quota() == DEFAULT_NBT_QUOTA
+    assert NbtAccounter.default_quota().usage() == 0
+    assert NbtAccounter.default_quota().depth() == 0
+    assert NbtAccounter.uncompressed_quota().quota() == UNCOMPRESSED_NBT_QUOTA
+    assert NbtAccounter.unlimited_heap().quota() == std.i64.MAX
+
+    let a = NbtAccounter.create(10)
+    a.account_bytes(4)?
+    a.account_bytes_counted(2, 3)?
+    assert a.usage() == 10
+    let over = try a.account_bytes(1)
+    assert over is .Err(NbtError.TooBig { .. })
+    let neg = try a.account_bytes(-1)
+    assert neg is .Err(NbtError.NegativeSize { .. })
+
+    let d = NbtAccounter.with_depth(100, 1)
+    d.push_depth()?
+    assert d.depth() == 1
+    let second = try d.push_depth()
+    assert second is .Err(NbtError.DepthExceeded { max_depth: 1 })
+    d.pop_depth()?
+    assert d.depth() == 0
+    let under = try d.pop_depth()
+    assert under is .Err(NbtError.DepthUnderflow)
+    d.release_depth()
+    assert d.depth() == 0
+    d.push_depth()?
+    d.release_depth()
+    assert d.depth() == 0
+}
+
+test "end tags, named roots and unnamed tag helpers" {
+    assert write_any_tag(Tag.End)? == [0]
+    assert write_unnamed_tag(Tag.End)? == [0]
+    assert read_any_tag([0])? == Tag.End
+    assert read_unnamed_tag([0])? == Tag.End
+
+    let named_root: [u8] = [10, 0, 4, 0x6E, 0x61, 0x6D, 0x65, 0]
+    assert read_nbt(named_root)? == Tag.empty_compound()
+    let root = compound_with([("a", Tag.Int(1))])
+    assert read_nbt_limited(write_nbt(root)?)? == root
+    let not_root = try write_nbt(Tag.Int(1))
+    assert not_root is .Err(NbtError.RootNotCompound)
+
+    let prim = Tag.Int(7)
+    let unnamed = write_unnamed_tag(prim)?
+    assert unnamed == [3, 0, 0, 0, 0, 0, 7]
+    assert read_unnamed_tag(unnamed)? == prim
+    let with_acc = NbtAccounter.create(100)
+    assert read_unnamed_tag_with(unnamed, mut with_acc)? == prim
+    assert with_acc.usage() == 12
+    let truncated = try read_any_tag([3, 0, 0])
+    assert truncated is .Err(NbtError.UnexpectedEof)
+}
+
+test "compressed read respects custom accounter and write root check" {
+    let root = compound_with([("x", Tag.Int(1))])
+    let compressed = write_compressed_nbt(root)?
+    let small = NbtAccounter.create(10)
+    let r = try read_compressed_nbt_with(compressed, mut small)
+    assert r is .Err(NbtError.TooBig { .. })
+    let big = NbtAccounter.create(1000)
+    assert read_compressed_nbt_with(compressed, mut big)? == root
+    let bad = try write_compressed_nbt(Tag.Int(1))
+    assert bad is .Err(NbtError.RootNotCompound)
+}
+
+test "modified utf8 direct helpers handle surrogates and fallback" {
+    let replacement = std.text.from_scalar(0xFFFD)
+    let lone_hi = std.bytes.Reader.new([0, 3, 0xED, 0xA0, 0x80])
+    assert read_modified_utf8(mut lone_hi)? == replacement
+    let lone_lo = std.bytes.Reader.new([0, 3, 0xED, 0xB0, 0x80])
+    assert read_modified_utf8(mut lone_lo)? == replacement
+    let bad_pair = std.bytes.Reader.new([0, 4, 0xED, 0xA0, 0xBD, 0x41])
+    assert read_modified_utf8(mut bad_pair)? == "${replacement}A"
+    let emoji = std.text.from_scalar(0x1F600)
+    let valid = std.bytes.Reader.new([0, 6, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80])
+    assert read_modified_utf8(mut valid)? == emoji
+
+    let w = std.bytes.Writer.new()
+    write_modified_utf8(mut w, "aé${emoji}", false)?
+    let encoded = w.into_vec()
+    assert encoded == [0, 9, 0x61, 0xC3, 0xA9, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]
+    let r = std.bytes.Reader.new(encoded)
+    assert read_modified_utf8(mut r)? == "aé${emoji}"
+
+    let long = std.text.repeat("a", 65536)
+    let fw = std.bytes.Writer.new()
+    write_modified_utf8(mut fw, long, true)?
+    assert fw.into_vec() == [0, 0]
+}
+
+test "escape without quotes and non-ascii quote escaping" {
+    assert escape_without_quotes("a\\b") == "a\\\\b"
+    assert escape_without_quotes("a\"b") == "a\\\"b"
+    assert escape_without_quotes("a'b") == "a\\'b"
+    assert escape_without_quotes("\n") == "\\n"
+    assert escape_without_quotes("é😀") == "é😀"
+    assert quote_and_escape("é😀") == "\"é😀\""
+    assert java_f32_text(std.f32.INFINITY) == "Infinity"
+    assert java_f32_text(std.f32.NEG_INFINITY) == "-Infinity"
+}

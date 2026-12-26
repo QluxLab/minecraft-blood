@@ -1,0 +1,321 @@
+namespace minecraft.nbt
+
+// Port of net.minecraft.nbt.NbtOps without the generic DynamicOps/DataResult
+// framework: operations work directly on Tag values and report failures with
+// NbtError. The only omitted operation is convertTo, which needs a target
+// DynamicOps implementation to convert into.
+
+pub fn empty() -> Tag { Tag.End }
+
+pub fn empty_list() -> Tag { Tag.List(Vec.new<Tag>()) }
+
+pub fn empty_map() -> Tag { Tag.empty_compound() }
+
+pub fn create_numeric(value: f64) -> Tag {
+    Tag.Double(if value == 0.0 { 0.0 } else { value })
+}
+
+pub fn create_byte(value: i8) -> Tag { Tag.Byte(value) }
+
+pub fn create_short(value: i16) -> Tag { Tag.Short(value) }
+
+pub fn create_int(value: i32) -> Tag { Tag.Int(value) }
+
+pub fn create_long(value: i64) -> Tag { Tag.Long(value) }
+
+pub fn create_float(value: f32) -> Tag {
+    Tag.Float(if value == 0.0 { 0.0 } else { value })
+}
+
+pub fn create_double(value: f64) -> Tag {
+    Tag.Double(if value == 0.0 { 0.0 } else { value })
+}
+
+pub fn create_boolean(value: bool) -> Tag { Tag.Byte(if value { 1 } else { 0 }) }
+
+pub fn create_string(value: str) -> Tag { Tag.String(value.clone()) }
+
+pub fn get_number_value(input: Tag) -> Tag fails { NbtError } {
+    if input.clone().as_double() is .Some(_) {
+        input.clone()
+    } else {
+        fail NbtError.NotNumber
+    }
+}
+
+pub fn get_boolean_value(input: Tag) -> bool fails { NbtError } {
+    match input.as_bool() {
+        .Some(value) => value,
+        .None => fail NbtError.NotNumber,
+    }
+}
+
+pub fn get_string_value(input: Tag) -> str fails { NbtError } {
+    match input.as_string() {
+        .Some(value) => value,
+        .None => fail NbtError.NotString,
+    }
+}
+
+pub fn get_stream(input: Tag) -> Vec<Tag> fails { NbtError } {
+    match input {
+        .List(items) => items.clone(),
+        .ByteArray(items) => {
+            let out = Vec.new<Tag>()
+            for i in 0..items.len() { out.push(Tag.Byte(items[i])) }
+            out
+        }
+        .IntArray(items) => {
+            let out = Vec.new<Tag>()
+            for i in 0..items.len() { out.push(Tag.Int(items[i])) }
+            out
+        }
+        .LongArray(items) => {
+            let out = Vec.new<Tag>()
+            for i in 0..items.len() { out.push(Tag.Long(items[i])) }
+            out
+        }
+        _ => fail NbtError.NotList,
+    }
+}
+
+pub fn get_list(input: Tag) -> Vec<Tag> fails { NbtError } {
+    get_stream(input)?
+}
+
+pub fn get_byte_buffer(input: Tag) -> Vec<i8> fails { NbtError } {
+    match input {
+        .ByteArray(items) => items.clone(),
+        _ => fail NbtError.NotByteArray,
+    }
+}
+
+pub fn get_int_stream(input: Tag) -> Vec<i32> fails { NbtError } {
+    match input {
+        .IntArray(items) => items.clone(),
+        _ => fail NbtError.NotIntArray,
+    }
+}
+
+pub fn get_long_stream(input: Tag) -> Vec<i64> fails { NbtError } {
+    match input {
+        .LongArray(items) => items.clone(),
+        _ => fail NbtError.NotLongArray,
+    }
+}
+
+pub fn create_byte_list(values: Vec<i8>) -> Tag { Tag.ByteArray(values.clone()) }
+
+pub fn create_int_list(values: Vec<i32>) -> Tag { Tag.IntArray(values.clone()) }
+
+pub fn create_long_list(values: Vec<i64>) -> Tag { Tag.LongArray(values.clone()) }
+
+pub fn create_list(values: Vec<Tag>) -> Tag { Tag.List(values.clone()) }
+
+pub fn create_map(entries: Vec<(Tag, Tag)>) -> Tag fails { NbtError } {
+    let map = std.Map.new<str, Tag>()
+    for (key, value) in entries {
+        match key {
+            .String(name) => { map.insert(name.clone(), value.clone()) }
+            _ => fail NbtError.NonStringKey { partial: .None },
+        }
+    }
+    Tag.Compound(map)
+}
+
+pub fn merge_to_list(list: Tag, value: Tag) -> Tag fails { NbtError } {
+    let values = Vec.new<Tag>()
+    values.push(value.clone())
+    merge_to_list_all(list, values)?
+}
+
+pub fn merge_to_list_all(list: Tag, values: Vec<Tag>) -> Tag fails { NbtError } {
+    let kind: u8 = 0
+    let generic = Vec.new<Tag>()
+    let bytes = Vec.new<i8>()
+    let ints = Vec.new<i32>()
+    let longs = Vec.new<i64>()
+    match list {
+        .End => {}
+        .List(items) => {
+            for i in 0..items.len() { generic.push(items[i].clone()) }
+        }
+        .ByteArray(items) => {
+            if items.len() == 0 {
+                kind = 0
+            } else {
+                kind = 1
+                for i in 0..items.len() { bytes.push(items[i]) }
+            }
+        }
+        .IntArray(items) => {
+            if items.len() == 0 {
+                kind = 0
+            } else {
+                kind = 2
+                for i in 0..items.len() { ints.push(items[i]) }
+            }
+        }
+        .LongArray(items) => {
+            if items.len() == 0 {
+                kind = 0
+            } else {
+                kind = 3
+                for i in 0..items.len() { longs.push(items[i]) }
+            }
+        }
+        _ => fail NbtError.NotList,
+    }
+
+    for value in values {
+        if kind == 1 {
+            match value {
+                .Byte(v) => { bytes.push(v) }
+                _ => {
+                    for i in 0..bytes.len() { generic.push(Tag.Byte(bytes[i])) }
+                    kind = 0
+                    generic.push(value.clone())
+                }
+            }
+        } else if kind == 2 {
+            match value {
+                .Int(v) => { ints.push(v) }
+                _ => {
+                    for i in 0..ints.len() { generic.push(Tag.Int(ints[i])) }
+                    kind = 0
+                    generic.push(value.clone())
+                }
+            }
+        } else if kind == 3 {
+            match value {
+                .Long(v) => { longs.push(v) }
+                _ => {
+                    for i in 0..longs.len() { generic.push(Tag.Long(longs[i])) }
+                    kind = 0
+                    generic.push(value.clone())
+                }
+            }
+        } else {
+            generic.push(value.clone())
+        }
+    }
+
+    if kind == 1 {
+        Tag.ByteArray(bytes)
+    } else if kind == 2 {
+        Tag.IntArray(ints)
+    } else if kind == 3 {
+        Tag.LongArray(longs)
+    } else {
+        Tag.List(generic)
+    }
+}
+
+pub fn merge_to_map(map: Tag, key: Tag, value: Tag) -> Tag fails { NbtError } {
+    let base = match map {
+        .End => std.Map.new<str, Tag>(),
+        .Compound(entries) => entries.clone(),
+        _ => fail NbtError.NotMap,
+    }
+    match key {
+        .String(name) => {
+            base.insert(name.clone(), value.clone())
+            Tag.Compound(base)
+        }
+        _ => fail NbtError.NonStringKey { partial: .Some(map.clone()) },
+    }
+}
+
+pub fn merge_to_map_entries(map: Tag, entries: Vec<(Tag, Tag)>) -> Tag fails { NbtError } {
+    let base = match map {
+        .End => {
+            if entries.len() == 0 { return Tag.empty_compound() }
+            std.Map.new<str, Tag>()
+        }
+        .Compound(existing) => {
+            if entries.len() == 0 { return map.clone() }
+            existing.clone()
+        }
+        _ => fail NbtError.NotMap,
+    }
+    let missed = false
+    for (key, value) in entries {
+        match key {
+            .String(name) => { base.insert(name.clone(), value.clone()) }
+            _ => { missed = true }
+        }
+    }
+    if missed {
+        fail NbtError.NonStringKey { partial: .Some(Tag.Compound(base)) }
+    }
+    Tag.Compound(base)
+}
+
+pub fn get_map_values(input: Tag) -> Vec<(Tag, Tag)> fails { NbtError } {
+    let entries = match input {
+        .Compound(entries) => entries.clone(),
+        _ => fail NbtError.NotMap,
+    }
+    let out = Vec.new<(Tag, Tag)>()
+    for key in entries.keys() {
+        match entries.lookup_str(key) {
+            .Some(value) => out.push((Tag.String(key.clone()), value)),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn get_map_entries(input: Tag) -> Vec<(Tag, Tag)> fails { NbtError } {
+    get_map_values(input)?
+}
+
+pub fn get_map(input: Tag) -> std.Map<str, Tag> fails { NbtError } {
+    match input {
+        .Compound(entries) => entries.clone(),
+        _ => fail NbtError.NotMap,
+    }
+}
+
+pub fn remove(input: Tag, key: str) -> Tag {
+    match input {
+        .Compound(entries) => {
+            let result = entries.clone()
+            let _ = result.remove(key.clone())
+            Tag.Compound(result)
+        }
+        _ => input.clone(),
+    }
+}
+
+pub struct NbtRecordBuilder {
+    entries: std.Map<str, Tag>,
+}
+
+pub fn map_builder() -> NbtRecordBuilder {
+    NbtRecordBuilder { entries: std.Map.new<str, Tag>() }
+}
+
+pub fn NbtRecordBuilder.append(mut builder: NbtRecordBuilder, key: str, value: Tag) {
+    builder.entries.insert(key.clone(), value.clone())
+}
+
+pub fn NbtRecordBuilder.build(builder: NbtRecordBuilder, prefix: Option<Tag>) -> Tag fails { NbtError } {
+    match prefix {
+        .None => Tag.Compound(builder.entries.clone()),
+        .Some(tag) => match tag {
+            .End => Tag.Compound(builder.entries.clone()),
+            .Compound(prefix_entries) => {
+                let result = prefix_entries.clone()
+                for key in builder.entries.keys() {
+                    match builder.entries.lookup_str(key) {
+                        .Some(value) => { result.insert(key.clone(), value) }
+                        .None => {}
+                    }
+                }
+                Tag.Compound(result)
+            }
+            _ => fail NbtError.NotMap,
+        },
+    }
+}

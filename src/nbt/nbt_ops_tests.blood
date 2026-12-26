@@ -1,0 +1,132 @@
+namespace minecraft.nbt
+
+test "nbt ops empty constructors and numeric zero normalization" {
+    assert empty() == Tag.End
+    assert empty_list() == Tag.List(Vec.new<Tag>())
+    assert empty_map() == Tag.empty_compound()
+    assert create_byte(7) == Tag.Byte(7)
+    assert create_short(-7) == Tag.Short(-7)
+    assert create_int(7) == Tag.Int(7)
+    assert create_long(7) == Tag.Long(7)
+    assert create_numeric(2.5) == Tag.Double(2.5)
+    assert create_numeric(-0.0) == Tag.Double(0.0)
+    assert create_float(-0.0) == Tag.Float(0.0)
+    assert create_double(-0.0) == Tag.Double(0.0)
+    assert create_boolean(true) == Tag.Byte(1)
+    assert create_boolean(false) == Tag.Byte(0)
+    assert create_string("x") == Tag.String("x")
+}
+
+test "nbt ops numeric and string getters" {
+    assert get_number_value(Tag.Byte(1))? == Tag.Byte(1)
+    assert get_number_value(Tag.Float(1.5))? == Tag.Float(1.5)
+    assert get_number_value(Tag.Long(9))? == Tag.Long(9)
+    let bad = try get_number_value(Tag.String("x"))
+    assert bad is .Err(NbtError.NotNumber)
+
+    assert get_boolean_value(Tag.Byte(0))? == false
+    assert get_boolean_value(Tag.Byte(2))? == true
+    assert get_boolean_value(Tag.Double(-0.5))? == true
+    let bad_bool = try get_boolean_value(Tag.String("x"))
+    assert bad_bool is .Err(NbtError.NotNumber)
+
+    assert get_string_value(Tag.String("hi"))? == "hi"
+    let bad_str = try get_string_value(Tag.Int(1))
+    assert bad_str is .Err(NbtError.NotString)
+}
+
+test "nbt ops list, stream and typed array getters" {
+    let ints = Tag.IntArray([1, 2])
+    let stream = get_stream(ints)?
+    assert stream == [Tag.Int(1), Tag.Int(2)]
+    assert get_list(Tag.List([Tag.Byte(1)]))? == [Tag.Byte(1)]
+    assert get_stream(Tag.ByteArray([-1]))? == [Tag.Byte(-1)]
+    assert get_stream(Tag.LongArray([5]))? == [Tag.Long(5)]
+    let bad_list = try get_list(Tag.Int(1))
+    assert bad_list is .Err(NbtError.NotList)
+
+    assert get_byte_buffer(Tag.ByteArray([1, 2]))? == [1, 2]
+    let bad_bytes = try get_byte_buffer(Tag.IntArray([1]))
+    assert bad_bytes is .Err(NbtError.NotByteArray)
+    assert get_int_stream(Tag.IntArray([3]))? == [3]
+    let bad_ints = try get_int_stream(Tag.List([]))
+    assert bad_ints is .Err(NbtError.NotIntArray)
+    assert get_long_stream(Tag.LongArray([4]))? == [4]
+    let bad_longs = try get_long_stream(Tag.IntArray([]))
+    assert bad_longs is .Err(NbtError.NotLongArray)
+
+    assert create_byte_list([1]) == Tag.ByteArray([1])
+    assert create_int_list([2]) == Tag.IntArray([2])
+    assert create_long_list([3]) == Tag.LongArray([3])
+    assert create_list([Tag.Int(1)]) == Tag.List([Tag.Int(1)])
+}
+
+test "nbt ops map creation reports non-string keys" {
+    let map = create_map([(Tag.String("a"), Tag.Int(1)), (Tag.String("b"), Tag.Int(2))])?
+    assert get_map_values(map.clone())? == [(Tag.String("a"), Tag.Int(1)), (Tag.String("b"), Tag.Int(2))]
+    assert get_map_entries(map.clone())? == get_map_values(map.clone())?
+    assert get_map(map.clone())?.lookup_str("a") == .Some(Tag.Int(1))
+    let bad = try create_map([(Tag.Int(1), Tag.Int(2))])
+    assert bad is .Err(NbtError.NonStringKey { .. })
+    let bad_map = try get_map(Tag.Int(1))
+    assert bad_map is .Err(NbtError.NotMap)
+}
+
+test "nbt ops merge_to_list preserves array type until mixed" {
+    assert merge_to_list(Tag.End, Tag.Int(1))? == Tag.List([Tag.Int(1)])
+    assert merge_to_list(Tag.List([]), Tag.Int(1))? == Tag.List([Tag.Int(1)])
+    assert merge_to_list_all(Tag.End, [])? == Tag.List([])
+    assert merge_to_list_all(Tag.ByteArray([]), [])? == Tag.List([])
+    assert merge_to_list(Tag.ByteArray([]), Tag.Byte(1))? == Tag.List([Tag.Byte(1)])
+    assert merge_to_list(Tag.ByteArray([1]), Tag.Byte(2))? == Tag.ByteArray([1, 2])
+    assert merge_to_list(Tag.ByteArray([1]), Tag.Int(2))? == Tag.List([Tag.Byte(1), Tag.Int(2)])
+    assert merge_to_list_all(Tag.IntArray([1]), [Tag.Int(2), Tag.Int(3)])? == Tag.IntArray([1, 2, 3])
+    assert merge_to_list(Tag.IntArray([]), Tag.Int(2))? == Tag.List([Tag.Int(2)])
+    assert merge_to_list(Tag.LongArray([1]), Tag.Long(2))? == Tag.LongArray([1, 2])
+    assert merge_to_list(Tag.LongArray([1]), Tag.Byte(2))? == Tag.List([Tag.Long(1), Tag.Byte(2)])
+    let bad = try merge_to_list(Tag.Int(1), Tag.Int(2))
+    assert bad is .Err(NbtError.NotList)
+}
+
+test "nbt ops merge maps and report partial output" {
+    let map = merge_to_map(Tag.End, Tag.String("a"), Tag.Int(1))?
+    assert map == compound_with([("a", Tag.Int(1))])
+    let updated = merge_to_map(map.clone(), Tag.String("a"), Tag.Int(2))?
+    assert updated == compound_with([("a", Tag.Int(2))])
+    let bad_key = try merge_to_map(map.clone(), Tag.Int(2), Tag.Int(3))
+    assert bad_key is .Err(NbtError.NonStringKey { .. })
+    let bad_map = try merge_to_map(Tag.List([]), Tag.String("a"), Tag.Int(1))
+    assert bad_map is .Err(NbtError.NotMap)
+
+    assert merge_to_map_entries(Tag.End, [])? == Tag.empty_compound()
+    assert merge_to_map_entries(map.clone(), [])? == map
+    let merged = merge_to_map_entries(map.clone(), [(Tag.String("b"), Tag.Byte(1))])?
+    assert merged == compound_with([("a", Tag.Int(1)), ("b", Tag.Byte(1))])
+    let bad_entries = try merge_to_map_entries(Tag.End, [(Tag.Int(1), Tag.Int(2)), (Tag.String("ok"), Tag.Int(3))])
+    assert bad_entries is .Err(NbtError.NonStringKey { .. })
+    let partial = match bad_entries {
+        .Err(NbtError.NonStringKey { partial: .Some(value) }) => value,
+        _ => Tag.End,
+    }
+    assert partial == compound_with([("ok", Tag.Int(3))])
+    let bad_entries_map = try merge_to_map_entries(Tag.Int(1), [])
+    assert bad_entries_map is .Err(NbtError.NotMap)
+}
+
+test "nbt ops remove and map builder" {
+    let map = compound_with([("a", Tag.Int(1)), ("b", Tag.Int(2))])
+    let removed = remove(map.clone(), "a")
+    assert removed == compound_with([("b", Tag.Int(2))])
+    assert remove(Tag.Int(1), "a") == Tag.Int(1)
+
+    let builder = map_builder()
+    builder.append("a", Tag.Int(1))
+    builder.append("b", Tag.Int(2))
+    assert builder.build(.None)? == map
+    assert builder.build(.Some(Tag.End))? == map
+    let base = compound_with([("a", Tag.Int(9)), ("c", Tag.Int(3))])
+    let combined = builder.build(.Some(base))?
+    assert combined == compound_with([("a", Tag.Int(1)), ("c", Tag.Int(3)), ("b", Tag.Int(2))])
+    let bad = try builder.build(.Some(Tag.Int(1)))
+    assert bad is .Err(NbtError.NotMap)
+}

@@ -1,0 +1,500 @@
+namespace minecraft.nbt
+
+// Port of net.minecraft.nbt.NbtIo and the per-tag load/write methods.
+// Reads take a byte slice and mutate an NbtAccounter; writes return a Vec<u8>.
+// Numbers are big-endian, as in Java's DataInput/DataOutput.
+
+pub fn read_nbt(bytes: [u8]) -> Tag fails { NbtError } {
+    let acc = NbtAccounter.unlimited_heap()
+    read_nbt_with(bytes, mut acc)?
+}
+
+pub fn read_nbt_with(bytes: [u8], mut acc: NbtAccounter) -> Tag fails { NbtError } {
+    let tag = read_unnamed_tag_with(bytes, mut acc)?
+    match tag {
+        .Compound(map) => Tag.Compound(map),
+        _ => fail NbtError.RootNotCompound,
+    }
+}
+
+pub fn read_nbt_limited(bytes: [u8]) -> Tag fails { NbtError } {
+    let acc = NbtAccounter.default_quota()
+    read_nbt_with(bytes, mut acc)?
+}
+
+pub fn read_unnamed_tag(bytes: [u8]) -> Tag fails { NbtError } {
+    let acc = NbtAccounter.unlimited_heap()
+    read_unnamed_tag_with(bytes, mut acc)?
+}
+
+pub fn read_unnamed_tag_with(bytes: [u8], mut acc: NbtAccounter) -> Tag fails { NbtError } {
+    let r = std.bytes.Reader.new(bytes)
+    let type_id = read_u8(mut r)?
+    if type_id == 0 { return Tag.End }
+    let name_len = read_u16(mut r)?
+    match r.skip(name_len.to_u64()) {
+        .Some(_) => {}
+        .None => fail NbtError.UnexpectedEof,
+    }
+    read_payload(type_id, mut r, mut acc)?
+}
+
+pub fn read_any_tag(bytes: [u8]) -> Tag fails { NbtError } {
+    let acc = NbtAccounter.unlimited_heap()
+    read_any_tag_with(bytes, mut acc)?
+}
+
+pub fn read_any_tag_with(bytes: [u8], mut acc: NbtAccounter) -> Tag fails { NbtError } {
+    let r = std.bytes.Reader.new(bytes)
+    let type_id = read_u8(mut r)?
+    if type_id == 0 { return Tag.End }
+    read_payload(type_id, mut r, mut acc)?
+}
+
+pub fn read_compressed_nbt(bytes: [u8]) -> Tag fails { NbtError } {
+    let acc = NbtAccounter.default_quota()
+    read_compressed_nbt_with(bytes, mut acc)?
+}
+
+pub fn read_compressed_nbt_with(bytes: [u8], mut acc: NbtAccounter) -> Tag fails { NbtError } {
+    let q = acc.quota()
+    let max_out: u64 = if q < 0 {
+        0u64
+    } else if q > 9223372036854705807 {
+        9223372036854775807u64
+    } else {
+        (q + 70000).to_u64()
+    }
+    let decoded = try {
+        std.compress.gzip.decompress(bytes, max_out)?
+    } catch {
+        _ => fail NbtError.CompressionFailed,
+    }
+    read_nbt_with(decoded.view_of(), mut acc)?
+}
+
+pub fn read_nbt_file(path: str) -> Option<Tag> needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let bytes = std.sys.Fs.read(path)?
+    let acc = NbtAccounter.unlimited_heap()
+    let tag = read_nbt_with(bytes.view_of(), mut acc)?
+    .Some(tag)
+}
+
+pub fn read_compressed_nbt_file(path: str, mut acc: NbtAccounter) -> Tag needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    read_compressed_nbt_with(bytes.view_of(), mut acc)?
+}
+
+pub fn write_compressed_nbt_file(tag: Tag, path: str) needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    let bytes = write_compressed_nbt(tag)?
+    std.sys.Fs.write(path, bytes)?
+}
+
+pub fn write_nbt_file(tag: Tag, path: str) needs { std.sys.Fs } fails { NbtError, std.sys.IoError } {
+    let bytes = write_nbt(tag)?
+    std.sys.Fs.write(path, bytes)?
+}
+
+pub fn write_nbt(tag: Tag) -> Vec<u8> fails { NbtError } {
+    match tag {
+        .Compound(_) => {
+            let w = std.bytes.Writer.new()
+            w.push_u8(10)
+            write_modified_utf8(mut w, "", true)?
+            write_payload(tag, mut w, true)?
+            w.into_vec()
+        }
+        _ => fail NbtError.RootNotCompound,
+    }
+}
+
+pub fn write_compressed_nbt(tag: Tag) -> Vec<u8> fails { NbtError } {
+    let bytes = write_nbt(tag)?
+    std.compress.gzip.compress(bytes.view_of())
+}
+
+pub fn write_unnamed_tag(tag: Tag) -> Vec<u8> fails { NbtError } {
+    let w = std.bytes.Writer.new()
+    w.push_u8(tag.id())
+    if tag.id() != 0 {
+        write_modified_utf8(mut w, "", false)?
+        write_payload(tag, mut w, false)?
+    }
+    w.into_vec()
+}
+
+pub fn write_unnamed_tag_with_fallback(tag: Tag) -> Vec<u8> fails { NbtError } {
+    let w = std.bytes.Writer.new()
+    w.push_u8(tag.id())
+    if tag.id() != 0 {
+        write_modified_utf8(mut w, "", true)?
+        write_payload(tag, mut w, true)?
+    }
+    w.into_vec()
+}
+
+pub fn write_any_tag(tag: Tag) -> Vec<u8> fails { NbtError } {
+    let w = std.bytes.Writer.new()
+    w.push_u8(tag.id())
+    if tag.id() != 0 {
+        write_payload(tag, mut w, false)?
+    }
+    w.into_vec()
+}
+
+pub fn read_modified_utf8(mut r: std.bytes.Reader) -> str fails { NbtError } {
+    let len = read_u16(mut r)?.to_u64()
+    let out = ""
+    let pending_hi: Option<u32> = .None
+    let read_n: u64 = 0
+    while read_n < len {
+        let b = read_u8(mut r)?
+        let unit: u32 = if b < 0x80 {
+            read_n = read_n + 1
+            b.to_u32()
+        } else if (b & 0xE0) == 0xC0 {
+            if read_n + 2 > len { fail NbtError.InvalidString }
+            let b2 = read_u8(mut r)?
+            if (b2 & 0xC0) != 0x80 { fail NbtError.InvalidString }
+            read_n = read_n + 2
+            ((b & 0x1F).to_u32() << 6) | (b2 & 0x3F).to_u32()
+        } else if (b & 0xF0) == 0xE0 {
+            if read_n + 3 > len { fail NbtError.InvalidString }
+            let b2 = read_u8(mut r)?
+            let b3 = read_u8(mut r)?
+            if (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80 {
+                fail NbtError.InvalidString
+            }
+            read_n = read_n + 3
+            ((b & 0x0F).to_u32() << 12)
+                | ((b2 & 0x3F).to_u32() << 6)
+                | (b3 & 0x3F).to_u32()
+        } else {
+            fail NbtError.InvalidString
+        }
+
+        match pending_hi {
+            .Some(hi) => {
+                if unit >= 0xDC00 && unit <= 0xDFFF {
+                    let cp = 0x10000 + ((hi - 0xD800) << 10) + (unit - 0xDC00)
+                    out.push(std.text.from_scalar(cp))
+                    pending_hi = .None
+                    continue
+                }
+                out.push(std.text.from_scalar(0xFFFD))
+                pending_hi = .None
+            }
+            .None => {}
+        }
+        if unit >= 0xD800 && unit <= 0xDBFF {
+            pending_hi = .Some(unit)
+        } else if unit >= 0xDC00 && unit <= 0xDFFF {
+            out.push(std.text.from_scalar(0xFFFD))
+        } else {
+            out.push(std.text.from_scalar(unit))
+        }
+    }
+    match pending_hi {
+        .Some(_) => out.push(std.text.from_scalar(0xFFFD)),
+        .None => {}
+    }
+    out
+}
+
+pub fn write_modified_utf8(mut w: std.bytes.Writer, s: str, fallback: bool) -> () fails { NbtError } {
+    let buf: Vec<u8> = Vec.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        let cp: u32 = if b < 0x80 {
+            i = i + 1
+            b.to_u32()
+        } else if b < 0xE0 {
+            let b2 = s.byte(i + 1)
+            i = i + 2
+            ((b & 0x1F).to_u32() << 6) | (b2 & 0x3F).to_u32()
+        } else if b < 0xF0 {
+            let b2 = s.byte(i + 1)
+            let b3 = s.byte(i + 2)
+            i = i + 3
+            ((b & 0x0F).to_u32() << 12)
+                | ((b2 & 0x3F).to_u32() << 6)
+                | (b3 & 0x3F).to_u32()
+        } else {
+            let b2 = s.byte(i + 1)
+            let b3 = s.byte(i + 2)
+            let b4 = s.byte(i + 3)
+            i = i + 4
+            ((b & 0x07).to_u32() << 18)
+                | ((b2 & 0x3F).to_u32() << 12)
+                | ((b3 & 0x3F).to_u32() << 6)
+                | (b4 & 0x3F).to_u32()
+        }
+        if cp <= 0xFFFF {
+            push_mutf8_unit(mut buf, cp)
+        } else {
+            let v = cp - 0x10000
+            push_mutf8_unit(mut buf, 0xD800 + (v >> 10))
+            push_mutf8_unit(mut buf, 0xDC00 + (v & 0x3FF))
+        }
+    }
+    if buf.len() > 65535 {
+        if fallback {
+            w.push_u16_be(0u16)
+            return
+        }
+        fail NbtError.StringTooLong { length: buf.len() }
+    }
+    w.push_u16_be(buf.len().to_u16())
+    w.push_bytes(buf.view_of())
+}
+
+priv fn push_mutf8_unit(mut buf: Vec<u8>, c: u32) {
+    if c >= 0x0001 && c <= 0x007F {
+        buf.push(c.to_u8())
+    } else if c <= 0x07FF {
+        buf.push((0xC0 | (c >> 6)).to_u8())
+        buf.push((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        buf.push((0xE0 | (c >> 12)).to_u8())
+        buf.push((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        buf.push((0x80 | (c & 0x3F)).to_u8())
+    }
+}
+
+priv fn read_u8(mut r: std.bytes.Reader) -> u8 fails { NbtError } {
+    match r.u8() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_i8(mut r: std.bytes.Reader) -> i8 fails { NbtError } {
+    match r.i8() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_u16(mut r: std.bytes.Reader) -> u16 fails { NbtError } {
+    match r.u16_be() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_i16(mut r: std.bytes.Reader) -> i16 fails { NbtError } {
+    match r.i16_be() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_u32(mut r: std.bytes.Reader) -> u32 fails { NbtError } {
+    match r.u32_be() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_i32(mut r: std.bytes.Reader) -> i32 fails { NbtError } {
+    match r.i32_be() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_i64(mut r: std.bytes.Reader) -> i64 fails { NbtError } {
+    match r.i64_be() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_u64(mut r: std.bytes.Reader) -> u64 fails { NbtError } {
+    match r.u64_be() { .Some(v) => v, .None => fail NbtError.UnexpectedEof }
+}
+
+priv fn read_payload(type_id: u8, mut r: std.bytes.Reader, mut acc: NbtAccounter) -> Tag fails { NbtError } {
+    let tag_type = match TagType.from_id(type_id) {
+        .Some(t) => t,
+        .None => fail NbtError.InvalidTagType { id: type_id },
+    }
+    match tag_type {
+        .End => {
+            acc.account_bytes(8)?
+            Tag.End
+        }
+        .Byte => {
+            acc.account_bytes(9)?
+            Tag.Byte(read_i8(mut r)?)
+        }
+        .Short => {
+            acc.account_bytes(10)?
+            Tag.Short(read_i16(mut r)?)
+        }
+        .Int => {
+            acc.account_bytes(12)?
+            Tag.Int(read_i32(mut r)?)
+        }
+        .Long => {
+            acc.account_bytes(16)?
+            Tag.Long(read_i64(mut r)?)
+        }
+        .Float => {
+            acc.account_bytes(12)?
+            Tag.Float(std.f32.from_bits(read_u32(mut r)?))
+        }
+        .Double => {
+            acc.account_bytes(16)?
+            Tag.Double(std.f64.from_bits(read_u64(mut r)?))
+        }
+        .ByteArray => {
+            acc.account_bytes(24)?
+            let len = read_i32(mut r)?
+            if len < 0 { fail NbtError.NegativeSize { size: len.to_i64() } }
+            acc.account_bytes_counted(1, len.to_i64())?
+            let items: Vec<i8> = Vec.new()
+            for _ in 0..len.to_u64() { items.push(read_i8(mut r)?) }
+            Tag.ByteArray(items)
+        }
+        .String => {
+            acc.account_bytes(36)?
+            let s = read_modified_utf8(mut r)?
+            acc.account_bytes_counted(2, utf16_len(s).to_i64())?
+            Tag.String(s)
+        }
+        .List => {
+            acc.push_depth()?
+            defer acc.release_depth()
+            acc.account_bytes(36)?
+            let element_type = read_u8(mut r)?
+            let count = read_i32(mut r)?
+            if count < 0 { fail NbtError.NegativeListLength { length: count } }
+            if element_type == 0 && count > 0 { fail NbtError.MissingListType }
+            match TagType.from_id(element_type) {
+                .Some(_) => {}
+                .None => fail NbtError.InvalidTagType { id: element_type },
+            }
+            acc.account_bytes_counted(4, count.to_i64())?
+            let items: Vec<Tag> = Vec.new()
+            for _ in 0..count.to_u64() {
+                let child = read_payload(element_type, mut r, mut acc)?
+                items.push(unwrap_list_element(child))
+            }
+            Tag.List(items)
+        }
+        .Compound => {
+            acc.push_depth()?
+            defer acc.release_depth()
+            acc.account_bytes(48)?
+            let map = std.Map.new<str, Tag>()
+            loop {
+                let child_type = read_u8(mut r)?
+                if child_type == 0 { break }
+                let key = read_modified_utf8(mut r)?
+                acc.account_bytes(28)?
+                acc.account_bytes_counted(2, utf16_len(key).to_i64())?
+                let child = read_payload(child_type, mut r, mut acc)?
+                if !map.contains_str(key) {
+                    acc.account_bytes(36)?
+                }
+                map.insert(key, child)
+            }
+            Tag.Compound(map)
+        }
+        .IntArray => {
+            acc.account_bytes(24)?
+            let len = read_i32(mut r)?
+            if len < 0 { fail NbtError.NegativeSize { size: len.to_i64() } }
+            acc.account_bytes_counted(4, len.to_i64())?
+            let items: Vec<i32> = Vec.new()
+            for _ in 0..len.to_u64() { items.push(read_i32(mut r)?) }
+            Tag.IntArray(items)
+        }
+        .LongArray => {
+            acc.account_bytes(24)?
+            let len = read_i32(mut r)?
+            if len < 0 { fail NbtError.NegativeSize { size: len.to_i64() } }
+            acc.account_bytes_counted(8, len.to_i64())?
+            let items: Vec<i64> = Vec.new()
+            for _ in 0..len.to_u64() { items.push(read_i64(mut r)?) }
+            Tag.LongArray(items)
+        }
+    }
+}
+
+priv fn unwrap_list_element(tag: Tag) -> Tag {
+    match tag {
+        .Compound(map) => {
+            if map.len() == 1 && map.contains_str("") {
+                match map.lookup_str("") {
+                    .Some(inner) => inner,
+                    .None => Tag.Compound(map.clone()),
+                }
+            } else {
+                Tag.Compound(map.clone())
+            }
+        }
+        _ => tag.clone(),
+    }
+}
+
+priv fn list_element_type(items: Vec<Tag>) -> u8 {
+    if items.len() == 0 { return 0 }
+    let first = items[0].id()
+    for i in 1..items.len() {
+        if items[i].id() != first { return 10 }
+    }
+    first
+}
+
+priv fn wrap_list_element(element: Tag, element_type: u8) -> Tag {
+    let owned = element.clone()
+    if element_type != 10 { return owned }
+    match owned {
+        .Compound(map) => {
+            if map.len() == 1 && map.contains_str("") {
+                let wrapper = std.Map.new<str, Tag>()
+                wrapper.insert("", Tag.Compound(map))
+                Tag.Compound(wrapper)
+            } else {
+                Tag.Compound(map)
+            }
+        }
+        other => {
+            let wrapper = std.Map.new<str, Tag>()
+            wrapper.insert("", other)
+            Tag.Compound(wrapper)
+        }
+    }
+}
+
+priv fn write_payload(tag: Tag, mut w: std.bytes.Writer, fallback: bool) -> () fails { NbtError } {
+    match tag {
+        .End => {}
+        .Byte(v) => w.push_u8(v.to_u8()),
+        .Short(v) => w.push_u16_be(v.to_u16()),
+        .Int(v) => w.push_u32_be(v.to_u32()),
+        .Long(v) => w.push_u64_be(v.to_u64()),
+        .Float(v) => w.push_u32_be(std.f32.to_bits(v)),
+        .Double(v) => w.push_u64_be(std.f64.to_bits(v)),
+        .ByteArray(items) => {
+            w.push_u32_be(items.len().to_u32())
+            for v in items { w.push_u8(v.to_u8()) }
+        }
+        .String(s) => write_modified_utf8(mut w, s, fallback)?,
+        .List(items) => {
+            let element_type = list_element_type(items)
+            w.push_u8(element_type)
+            w.push_u32_be(items.len().to_u32())
+            for child in items {
+                let element = wrap_list_element(child, element_type)
+                write_payload(element, mut w, fallback)?
+            }
+        }
+        .Compound(entries) => {
+            let keys = entries.keys()
+            keys.sort_by(|a, b| std.text.cmp(a, b))
+            for key in keys {
+                match entries.lookup(key) {
+                    .Some(value) => {
+                        w.push_u8(value.id())
+                        write_modified_utf8(mut w, key, fallback)?
+                        write_payload(value, mut w, fallback)?
+                    }
+                    .None => {}
+                }
+            }
+            w.push_u8(0)
+        }
+        .IntArray(items) => {
+            w.push_u32_be(items.len().to_u32())
+            for v in items { w.push_u32_be(v.to_u32()) }
+        }
+        .LongArray(items) => {
+            w.push_u32_be(items.len().to_u32())
+            for v in items { w.push_u64_be(v.to_u64()) }
+        }
+    }
+}

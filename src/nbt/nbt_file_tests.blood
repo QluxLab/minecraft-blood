@@ -1,0 +1,22 @@
+namespace minecraft.nbt
+
+test "file helpers round trip through memfs" {
+    provide { std.sys.MemFs } {
+        let root = compound_with([
+            ("x", Tag.Int(1)),
+            ("list", Tag.List([Tag.Byte(2), Tag.Byte(3)])),
+        ])
+        assert read_nbt_file("/missing.nbt")? is .None
+        write_nbt_file(root.clone(), "/plain.nbt")?
+        assert read_nbt_file("/plain.nbt")? == .Some(root.clone())
+        let raw = std.sys.Fs.read("/plain.nbt")?
+        assert raw == write_nbt(root)?
+
+        write_compressed_nbt_file(root.clone(), "/gzip.nbt")?
+        let acc = NbtAccounter.default_quota()
+        let decoded = read_compressed_nbt_file("/gzip.nbt", mut acc)?
+        assert decoded == root
+        let compressed = std.sys.Fs.read("/gzip.nbt")?
+        assert compressed != raw
+    }
+}

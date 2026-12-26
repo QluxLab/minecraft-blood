@@ -1,0 +1,324 @@
+namespace minecraft.nbt
+
+// Port of net.minecraft.nbt.Tag and its implementations: the NBT tag tree.
+// A tag is a plain value enum: scalars and arrays hold their payload, lists
+// hold child tags, and compounds hold a name -> tag map. `End` is the terminator
+// marker used by the binary format, not a value that appears inside compounds.
+
+@derive(Eq)
+pub enum Tag {
+    End,
+    Byte(i8),
+    Short(i16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    ByteArray(Vec<i8>),
+    String(str),
+    List(Vec<Tag>),
+    Compound(std.Map<str, Tag>),
+    IntArray(Vec<i32>),
+    LongArray(Vec<i64>),
+}
+
+@derive(Copy, Eq)
+pub enum TagType {
+    End,
+    Byte,
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+    ByteArray,
+    String,
+    List,
+    Compound,
+    IntArray,
+    LongArray,
+}
+
+pub fn TagType.id(t: TagType) -> u8 {
+    match t {
+        .End => 0,
+        .Byte => 1,
+        .Short => 2,
+        .Int => 3,
+        .Long => 4,
+        .Float => 5,
+        .Double => 6,
+        .ByteArray => 7,
+        .String => 8,
+        .List => 9,
+        .Compound => 10,
+        .IntArray => 11,
+        .LongArray => 12,
+    }
+}
+
+pub fn TagType.name(t: TagType) -> str {
+    match t {
+        .End => "END",
+        .Byte => "BYTE",
+        .Short => "SHORT",
+        .Int => "INT",
+        .Long => "LONG",
+        .Float => "FLOAT",
+        .Double => "DOUBLE",
+        .ByteArray => "BYTE[]",
+        .String => "STRING",
+        .List => "LIST",
+        .Compound => "COMPOUND",
+        .IntArray => "INT[]",
+        .LongArray => "LONG[]",
+    }
+}
+
+pub fn TagType.pretty_name(t: TagType) -> str {
+    match t {
+        .End => "TAG_End",
+        .Byte => "TAG_Byte",
+        .Short => "TAG_Short",
+        .Int => "TAG_Int",
+        .Long => "TAG_Long",
+        .Float => "TAG_Float",
+        .Double => "TAG_Double",
+        .ByteArray => "TAG_Byte_Array",
+        .String => "TAG_String",
+        .List => "TAG_List",
+        .Compound => "TAG_Compound",
+        .IntArray => "TAG_Int_Array",
+        .LongArray => "TAG_Long_Array",
+    }
+}
+
+pub fn TagType.from_id(id: u8) -> Option<TagType> {
+    match id {
+        0 => .Some(.End),
+        1 => .Some(.Byte),
+        2 => .Some(.Short),
+        3 => .Some(.Int),
+        4 => .Some(.Long),
+        5 => .Some(.Float),
+        6 => .Some(.Double),
+        7 => .Some(.ByteArray),
+        8 => .Some(.String),
+        9 => .Some(.List),
+        10 => .Some(.Compound),
+        11 => .Some(.IntArray),
+        12 => .Some(.LongArray),
+        _ => .None,
+    }
+}
+
+pub fn Tag.id(t: Tag) -> u8 { t.tag_type().id() }
+
+pub fn Tag.tag_type(t: Tag) -> TagType {
+    match t {
+        .End => TagType.End,
+        .Byte(_) => TagType.Byte,
+        .Short(_) => TagType.Short,
+        .Int(_) => TagType.Int,
+        .Long(_) => TagType.Long,
+        .Float(_) => TagType.Float,
+        .Double(_) => TagType.Double,
+        .ByteArray(_) => TagType.ByteArray,
+        .String(_) => TagType.String,
+        .List(_) => TagType.List,
+        .Compound(_) => TagType.Compound,
+        .IntArray(_) => TagType.IntArray,
+        .LongArray(_) => TagType.LongArray,
+    }
+}
+
+// Java counts String.length() in UTF-16 code units; NbtAccounter and
+// sizeInBytes both charge two bytes per unit.
+pub fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < 0x80 {
+            i = i + 1
+        } else if b < 0xE0 {
+            i = i + 2
+        } else if b < 0xF0 {
+            i = i + 3
+        } else {
+            i = i + 4
+            n = n + 2
+            continue
+        }
+        n = n + 1
+    }
+    n
+}
+
+pub fn Tag.size_in_bytes(t: Tag) -> i64 {
+    match t {
+        .End => 8,
+        .Byte(_) => 9,
+        .Short(_) => 10,
+        .Int(_) => 12,
+        .Long(_) => 16,
+        .Float(_) => 12,
+        .Double(_) => 16,
+        .ByteArray(v) => 24 + v.len().to_i64(),
+        .String(s) => 36 + 2 * utf16_len(s).to_i64(),
+        .List(items) => {
+            let size: i64 = 36 + 4 * items.len().to_i64()
+            for child in items { size = size + child.size_in_bytes() }
+            size
+        }
+        .Compound(entries) => {
+            let size: i64 = 48
+            for key in entries.keys() {
+                match entries.lookup(key) {
+                    .Some(value) => {
+                        size = size + 28 + 2 * utf16_len(key).to_i64() + 36 + value.size_in_bytes()
+                    }
+                    .None => {}
+                }
+            }
+            size
+        }
+        .IntArray(v) => 24 + 4 * v.len().to_i64(),
+        .LongArray(v) => 24 + 8 * v.len().to_i64(),
+    }
+}
+
+pub fn Tag.empty_compound() -> Tag { Tag.Compound(std.Map.new<str, Tag>()) }
+
+pub fn compound_with(entries: Vec<(str, Tag)>) -> Tag {
+    let map = std.Map.new<str, Tag>()
+    for (key, value) in entries { map.insert(key.clone(), value.clone()) }
+    Tag.Compound(map)
+}
+
+pub fn Tag.get(t: Tag, name: str) -> Option<Tag> {
+    match t {
+        .Compound(entries) => entries.lookup_str(name),
+        _ => .None,
+    }
+}
+
+pub fn Tag.has(t: Tag, name: str) -> bool {
+    match t {
+        .Compound(entries) => entries.contains_str(name),
+        _ => false,
+    }
+}
+
+pub fn Tag.as_string(t: Tag) -> Option<str> {
+    match t {
+        .String(s) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Tag.as_byte(t: Tag) -> Option<i8> {
+    match t {
+        .Byte(v) => .Some(v),
+        .Short(v) => .Some((v & 0xFF).to_i8()),
+        .Int(v) => .Some((v & 0xFF).to_i8()),
+        .Long(v) => .Some((v & 255).to_i8()),
+        .Float(v) => .Some(saturate_i8(f64_to_i64(std.f32.floor(v).to_f64()))),
+        .Double(v) => .Some(saturate_i8(f64_to_i64(std.f64.floor(v)))),
+        _ => .None,
+    }
+}
+
+pub fn Tag.as_short(t: Tag) -> Option<i16> {
+    match t {
+        .Byte(v) => .Some(v.to_i16()),
+        .Short(v) => .Some(v),
+        .Int(v) => .Some((v & 65535).to_i16()),
+        .Long(v) => .Some((v & 65535).to_i16()),
+        .Float(v) => .Some(saturate_i16(f64_to_i64(std.f32.floor(v).to_f64()))),
+        .Double(v) => .Some(saturate_i16(f64_to_i64(std.f64.floor(v)))),
+        _ => .None,
+    }
+}
+
+pub fn Tag.as_int(t: Tag) -> Option<i32> {
+    match t {
+        .Byte(v) => .Some(v.to_i32()),
+        .Short(v) => .Some(v.to_i32()),
+        .Int(v) => .Some(v),
+        .Long(v) => .Some(v.to_i32()),
+        .Float(v) => .Some(f64_to_i32(std.f32.floor(v).to_f64())),
+        .Double(v) => .Some(f64_to_i32(std.f64.floor(v))),
+        _ => .None,
+    }
+}
+
+pub fn Tag.as_long(t: Tag) -> Option<i64> {
+    match t {
+        .Byte(v) => .Some(v.to_i64()),
+        .Short(v) => .Some(v.to_i64()),
+        .Int(v) => .Some(v.to_i64()),
+        .Long(v) => .Some(v),
+        .Float(v) => .Some(f64_to_i64(std.f32.floor(v).to_f64())),
+        .Double(v) => .Some(f64_to_i64(std.f64.floor(v))),
+        _ => .None,
+    }
+}
+
+pub fn Tag.as_float(t: Tag) -> Option<f32> {
+    match t {
+        .Byte(v) => .Some(v.to_f32()),
+        .Short(v) => .Some(v.to_f32()),
+        .Int(v) => .Some(v.to_f32()),
+        .Long(v) => .Some(v.to_f32()),
+        .Float(v) => .Some(v),
+        .Double(v) => .Some(v.to_f32()),
+        _ => .None,
+    }
+}
+
+pub fn Tag.as_double(t: Tag) -> Option<f64> {
+    match t {
+        .Byte(v) => .Some(v.to_f64()),
+        .Short(v) => .Some(v.to_f64()),
+        .Int(v) => .Some(v.to_f64()),
+        .Long(v) => .Some(v.to_f64()),
+        .Float(v) => .Some(v.to_f64()),
+        .Double(v) => .Some(v),
+        _ => .None,
+    }
+}
+
+pub fn Tag.as_bool(t: Tag) -> Option<bool> {
+    match t {
+        .Byte(v) => .Some(v != 0),
+        .Short(v) => .Some(v != 0),
+        .Int(v) => .Some(v != 0),
+        .Long(v) => .Some(v != 0),
+        .Float(v) => .Some(v != 0.0),
+        .Double(v) => .Some(v != 0.0),
+        _ => .None,
+    }
+}
+
+priv fn saturate_i8(v: i64) -> i8 {
+    if v > 127 { 127 } else if v < -128 { -128 } else { v.to_i8() }
+}
+
+priv fn saturate_i16(v: i64) -> i16 {
+    if v > 32767 { 32767 } else if v < -32768 { -32768 } else { v.to_i16() }
+}
+
+priv fn f64_to_i32(v: f64) -> i32 {
+    if std.f64.is_nan(v) { 0 }
+    else if v >= 2147483647.0 { 2147483647 }
+    else if v <= -2147483648.0 { -2147483648 }
+    else { v.to_i32() }
+}
+
+priv fn f64_to_i64(v: f64) -> i64 {
+    if std.f64.is_nan(v) { 0 }
+    else if v >= 9223372036854775807.0 { 9223372036854775807 }
+    else if v <= -9223372036854775808.0 { -9223372036854775808 }
+    else { v.to_i64() }
+}

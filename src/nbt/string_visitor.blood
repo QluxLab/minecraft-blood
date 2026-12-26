@@ -1,0 +1,318 @@
+namespace minecraft.nbt
+
+// Port of net.minecraft.nbt.StringTagVisitor (compact SNBT output) and
+// StringTag.quoteAndEscape. Java float/double text is produced by converting
+// the shortest round-trip text from std.text.show into Java's layout rules:
+// plain decimal in [1e-3, 1e7), scientific with an uppercase E otherwise.
+
+pub fn tag_to_string(tag: Tag) -> str {
+    let out = ""
+    write_tag(tag, mut out)
+    out
+}
+
+pub fn java_f32_text(v: f32) -> str {
+    normalize_java_float(std.text.show(v))
+}
+
+pub fn java_f64_text(v: f64) -> str {
+    normalize_java_float(std.text.show(v))
+}
+
+pub fn quote_and_escape(input: str) -> str {
+    let quote: u8 = choose_quote(input)
+    let out = ""
+    out.push(std.text.from_scalar(quote.to_u32()))
+    let i: u64 = 0
+    while i < input.len() {
+        let b = input.byte(i)
+        if b < 0x80 {
+            if b == 0x5C {
+                out.push("\\\\")
+            } else if b == 0x22 || b == 0x27 {
+                if b == quote { out.push("\\") }
+                out.push(std.text.from_scalar(b.to_u32()))
+            } else if push_control_escape(mut out, b) {
+                // escaped
+            } else {
+                out.push(std.text.from_scalar(b.to_u32()))
+            }
+            i = i + 1
+        } else {
+            let n: u64 = if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+            out.push(input[i..i + n])
+            i = i + n
+        }
+    }
+    out.push(std.text.from_scalar(quote.to_u32()))
+    out
+}
+
+pub fn escape_without_quotes(input: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < input.len() {
+        let b = input.byte(i)
+        if b < 0x80 {
+            if b == 0x5C || b == 0x22 || b == 0x27 {
+                out.push("\\")
+                out.push(std.text.from_scalar(b.to_u32()))
+            } else if push_control_escape(mut out, b) {
+                // escaped
+            } else {
+                out.push(std.text.from_scalar(b.to_u32()))
+            }
+            i = i + 1
+        } else {
+            let n: u64 = if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+            out.push(input[i..i + n])
+            i = i + n
+        }
+    }
+    out
+}
+
+priv fn choose_quote(input: str) -> u8 {
+    let i: u64 = 0
+    while i < input.len() {
+        let b = input.byte(i)
+        if b == 0x22 { return 0x27 }
+        if b == 0x27 { return 0x22 }
+        i = i + 1
+    }
+    0x22
+}
+
+priv fn push_control_escape(mut out: str, b: u8) -> bool {
+    if b == 0x08 { out.push("\\b"); true }
+    else if b == 0x09 { out.push("\\t"); true }
+    else if b == 0x0A { out.push("\\n"); true }
+    else if b == 0x0C { out.push("\\f"); true }
+    else if b == 0x0D { out.push("\\r"); true }
+    else if b < 0x20 {
+        out.push("\\x")
+        out.push(std.text.from_scalar(hex_upper(b >> 4).to_u32()))
+        out.push(std.text.from_scalar(hex_upper(b & 15).to_u32()))
+        true
+    } else {
+        false
+    }
+}
+
+priv fn hex_upper(n: u8) -> u8 {
+    if n < 10 { 0x30 + n } else { 0x41 + n - 10 }
+}
+
+priv fn is_key_start(b: u8) -> bool {
+    (b >= 0x41 && b <= 0x5A)
+        || (b >= 0x61 && b <= 0x7A)
+        || b == 0x2E
+        || b == 0x5F
+}
+
+priv fn is_key_rest(b: u8) -> bool {
+    is_key_start(b)
+        || (b >= 0x30 && b <= 0x39)
+        || b == 0x2B
+        || b == 0x2D
+}
+
+priv fn is_unquoted_key(input: str) -> bool {
+    if input.len() == 0 { return false }
+    if std.text.eq_ignore_ascii_case(input, "true") { return false }
+    if std.text.eq_ignore_ascii_case(input, "false") { return false }
+    if !is_key_start(input.byte(0)) { return false }
+    for i in 1..input.len() {
+        if !is_key_rest(input.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn write_key(input: str, mut out: str) {
+    if is_unquoted_key(input) {
+        out.push(input)
+    } else {
+        out.push(quote_and_escape(input))
+    }
+}
+
+priv fn write_tag(tag: Tag, mut out: str) {
+    match tag {
+        .End => out.push("END"),
+        .Byte(v) => { out.push(std.text.show(v)); out.push("b") },
+        .Short(v) => { out.push(std.text.show(v)); out.push("s") },
+        .Int(v) => out.push(std.text.show(v)),
+        .Long(v) => { out.push(std.text.show(v)); out.push("L") },
+        .Float(v) => { out.push(java_f32_text(v)); out.push("f") },
+        .Double(v) => { out.push(java_f64_text(v)); out.push("d") },
+        .ByteArray(items) => {
+            out.push("[B;")
+            for i in 0..items.len() {
+                if i != 0 { out.push(",") }
+                out.push(std.text.show(items[i]))
+                out.push("B")
+            }
+            out.push("]")
+        }
+        .String(s) => out.push(quote_and_escape(s)),
+        .List(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i != 0 { out.push(",") }
+                write_tag(items[i], mut out)
+            }
+            out.push("]")
+        }
+        .Compound(entries) => {
+            out.push("{")
+            let keys = entries.keys()
+            keys.sort_by(|a, b| std.text.cmp(a, b))
+            for i in 0..keys.len() {
+                if i != 0 { out.push(",") }
+                let key = keys[i]
+                match entries.lookup(key) {
+                    .Some(value) => {
+                        write_key(key, mut out)
+                        out.push(":")
+                        write_tag(value, mut out)
+                    }
+                    .None => {}
+                }
+            }
+            out.push("}")
+        }
+        .IntArray(items) => {
+            out.push("[I;")
+            for i in 0..items.len() {
+                if i != 0 { out.push(",") }
+                out.push(std.text.show(items[i]))
+            }
+            out.push("]")
+        }
+        .LongArray(items) => {
+            out.push("[L;")
+            for i in 0..items.len() {
+                if i != 0 { out.push(",") }
+                out.push(std.text.show(items[i]))
+                out.push("L")
+            }
+            out.push("]")
+        }
+    }
+}
+
+// Turns std.text.show(float) into Java Float/Double.toString layout.
+priv fn normalize_java_float(raw: str) -> str {
+    if raw == "NaN" { return "NaN" }
+    if raw == "inf" { return "Infinity" }
+    if raw == "-inf" { return "-Infinity" }
+
+    let negative = false
+    let s = raw
+    if s.len() > 0 && s.byte(0) == 0x2D {
+        negative = true
+        s = s[1..]
+    }
+
+    let exp_part: i64 = 0
+    let mant = s
+    let epos: Option<u64> = .None
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 0x65 || b == 0x45 {
+            epos = .Some(i)
+            break
+        }
+    }
+    match epos {
+        .Some(at) => {
+            mant = s[0..at]
+            exp_part = parse_exp_int(s[at + 1..])
+        }
+        .None => {}
+    }
+
+    let dot: Option<u64> = .None
+    for i in 0..mant.len() {
+        if mant.byte(i) == 0x2E {
+            dot = .Some(i)
+            break
+        }
+    }
+    let int_len = match dot {
+        .Some(at) => at,
+        .None => mant.len(),
+    }
+
+    let combined = ""
+    let i: u64 = 0
+    while i < mant.len() {
+        let b = mant.byte(i)
+        if b != 0x2E { combined.push(std.text.from_scalar(b.to_u32())) }
+        i = i + 1
+    }
+
+    let first: u64 = 0
+    while first < combined.len() && combined.byte(first) == 0x30 {
+        first = first + 1
+    }
+    if first == combined.len() {
+        if negative { return "-0.0" }
+        return "0.0"
+    }
+    let last = combined.len()
+    while last > first && combined.byte(last - 1) == 0x30 {
+        last = last - 1
+    }
+    let digits = combined[first..last]
+    let e: i64 = exp_part + int_len.to_i64() - 1 - first.to_i64()
+
+    let out = ""
+    if negative { out.push("-") }
+    if e >= -3 && e < 7 {
+        if e >= 0 {
+            let int_count = (e + 1).to_u64()
+            if digits.len() <= int_count {
+                out.push(digits)
+                if int_count > digits.len() {
+                    out.push(std.text.repeat("0", int_count - digits.len()))
+                }
+                out.push(".0")
+            } else {
+                out.push(digits[0..int_count])
+                out.push(".")
+                out.push(digits[int_count..])
+            }
+        } else {
+            out.push("0.")
+            out.push(std.text.repeat("0", (-e - 1).to_u64()))
+            out.push(digits)
+        }
+    } else {
+        out.push(digits[0..1])
+        out.push(".")
+        if digits.len() == 1 {
+            out.push("0")
+        } else {
+            out.push(digits[1..])
+        }
+        out.push("E")
+        out.push(std.text.show(e))
+    }
+    out
+}
+
+priv fn parse_exp_int(s: str) -> i64 {
+    let negative = false
+    let i: u64 = 0
+    if i < s.len() && (s.byte(i) == 0x2D || s.byte(i) == 0x2B) {
+        negative = s.byte(i) == 0x2D
+        i = i + 1
+    }
+    let value: i64 = 0
+    while i < s.len() {
+        value = value * 10 + (s.byte(i) - 0x30).to_i64()
+        i = i + 1
+    }
+    if negative { -value } else { value }
+}

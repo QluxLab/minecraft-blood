@@ -1,0 +1,191 @@
+namespace minecraft.nbt
+
+// Port of net.minecraft.nbt.SnbtPrinterTagVisitor: multi-line SNBT layout
+// with four-space indentation by default. A few common level.dat path shapes
+// (see KEY_ORDER / NO_INDENTATION) keep their fields ordered and inline, as
+// upstream does; ordinary compounds sort their keys.
+
+pub fn pretty_tag_to_string(tag: Tag) -> str {
+    pretty_tag_to_string_with(tag, "    ")
+}
+
+pub fn pretty_tag_to_string_with(tag: Tag, indentation: str) -> str {
+    pretty_visit(tag, indentation, 0, Vec.new<str>())
+}
+
+priv fn pretty_visit(tag: Tag, indentation: str, depth: u64, path: Vec<str>) -> str {
+    match tag {
+        .End => "",
+        .Byte(v) => with_suffix(std.text.show(v), "b"),
+        .Short(v) => with_suffix(std.text.show(v), "s"),
+        .Int(v) => std.text.show(v),
+        .Long(v) => with_suffix(std.text.show(v), "L"),
+        .Float(v) => with_suffix(java_f32_text(v), "f"),
+        .Double(v) => with_suffix(java_f64_text(v), "d"),
+        .ByteArray(items) => {
+            let out = "[B;"
+            for i in 0..items.len() {
+                out.push(" ")
+                out.push(std.text.show(items[i]))
+                out.push("B")
+                if i + 1 != items.len() { out.push(",") }
+            }
+            out.push("]")
+            out
+        }
+        .String(s) => quote_and_escape(s),
+        .List(items) => {
+            if items.len() == 0 { return "[]" }
+            let out = "["
+            let list_path = path.clone()
+            list_path.push("[]")
+            let local = if pretty_no_indentation(pretty_path_string(list_path)) { "" } else { indentation }
+            if local.len() > 0 { out.push("\n") }
+            for i in 0..items.len() {
+                out.push(std.text.repeat(local, depth + 1))
+                out.push(pretty_visit(items[i], local, depth + 1, list_path.clone()))
+                if i + 1 != items.len() {
+                    out.push(",")
+                    if local.len() == 0 { out.push(" ") } else { out.push("\n") }
+                }
+            }
+            if local.len() > 0 {
+                out.push("\n")
+                out.push(std.text.repeat(local, depth))
+            }
+            out.push("]")
+            out
+        }
+        .Compound(entries) => {
+            if entries.len() == 0 { return "{}" }
+            let out = "{"
+            let base_path = path.clone()
+            base_path.push("{}")
+            let base_string = pretty_path_string(base_path)
+            let local = if pretty_no_indentation(base_string) { "" } else { indentation }
+            if local.len() > 0 { out.push("\n") }
+            let all_keys = entries.keys()
+            let keys: Vec<str> = Vec.new()
+            match pretty_key_order(base_string) {
+                .Some(order) => {
+                    for i in 0..order.len() {
+                        let wanted = order[i]
+                        if entries.contains_str(wanted) { keys.push(wanted.clone()) }
+                    }
+                    let rest: Vec<str> = Vec.new()
+                    for i in 0..all_keys.len() {
+                        let candidate = all_keys[i]
+                        let placed = false
+                        for j in 0..keys.len() {
+                            if keys[j] == candidate { placed = true }
+                        }
+                        if !placed { rest.push(candidate.clone()) }
+                    }
+                    rest.sort_by(|a, b| std.text.cmp(a, b))
+                    for i in 0..rest.len() { keys.push(rest[i].clone()) }
+                }
+                .None => {
+                    keys = all_keys
+                    keys.sort_by(|a, b| std.text.cmp(a, b))
+                }
+            }
+            for i in 0..keys.len() {
+                let key = keys[i]
+                out.push(std.text.repeat(local, depth + 1))
+                out.push(pretty_key_text(key))
+                out.push(":")
+                out.push(" ")
+                let value_path = base_path.clone()
+                value_path.push(key.clone())
+                match entries.lookup(key) {
+                    .Some(value) => out.push(pretty_visit(value, local, depth + 1, value_path)),
+                    .None => {}
+                }
+                if i + 1 != keys.len() {
+                    out.push(",")
+                    if local.len() == 0 { out.push(" ") } else { out.push("\n") }
+                }
+            }
+            if local.len() > 0 {
+                out.push("\n")
+                out.push(std.text.repeat(local, depth))
+            }
+            out.push("}")
+            out
+        }
+        .IntArray(items) => {
+            let out = "[I;"
+            for i in 0..items.len() {
+                out.push(" ")
+                out.push(std.text.show(items[i]))
+                if i + 1 != items.len() { out.push(",") }
+            }
+            out.push("]")
+            out
+        }
+        .LongArray(items) => {
+            let out = "[L;"
+            for i in 0..items.len() {
+                out.push(" ")
+                out.push(std.text.show(items[i]))
+                out.push("L")
+                if i + 1 != items.len() { out.push(",") }
+            }
+            out.push("]")
+            out
+        }
+    }
+}
+
+priv fn with_suffix(text: str, suffix: str) -> str {
+    let out = text.clone()
+    out.push(suffix)
+    out
+}
+
+priv fn pretty_path_string(path: Vec<str>) -> str {
+    let out = ""
+    for i in 0..path.len() {
+        if i != 0 { out.push(".") }
+        out.push(path[i])
+    }
+    out
+}
+
+priv fn pretty_no_indentation(path: str) -> bool {
+    path == "{}.size.[]"
+        || path == "{}.data.[].{}"
+        || path == "{}.palette.[].{}"
+        || path == "{}.entities.[].{}"
+}
+
+priv fn pretty_key_order(path: str) -> Option<Vec<str>> {
+    if path == "{}" {
+        .Some([
+            "DataVersion", "author", "size", "data", "entities", "palette", "palettes",
+        ])
+    } else if path == "{}.data.[].{}" {
+        .Some(["pos", "state", "nbt"])
+    } else if path == "{}.entities.[].{}" {
+        .Some(["blockPos", "pos"])
+    } else {
+        .None
+    }
+}
+
+priv fn pretty_key_text(key: str) -> str {
+    if pretty_simple_key(key) { key.clone() } else { quote_and_escape(key) }
+}
+
+priv fn pretty_simple_key(s: str) -> bool {
+    if s.len() == 0 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 0x41 && b <= 0x5A)
+            || (b >= 0x61 && b <= 0x7A)
+            || (b >= 0x30 && b <= 0x39)
+            || b == 0x2E || b == 0x5F || b == 0x2B || b == 0x2D
+        if !ok { return false }
+    }
+    true
+}

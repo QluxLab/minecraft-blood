@@ -1,0 +1,32 @@
+namespace minecraft.nbt
+
+// Errors raised while reading, writing, accounting or parsing NBT.
+// The reference throws IOException / NbtFormatException / NbtAccounterException.
+pub enum NbtError {
+    UnexpectedEof
+    InvalidTagType { id: u8 }
+    InvalidString
+    StringTooLong { length: u64 }
+    MissingListType
+    NegativeListLength { length: i32 }
+    NegativeSize { size: i64 }
+    TooBig { usage: i64, size: i64, quota: i64 }
+    DepthExceeded { max_depth: i32 }
+    DepthUnderflow
+    CompressionFailed
+    RootNotCompound
+    Snbt { message: str }
+    NotNumber
+    NotString
+    NotList
+    NotMap
+    NotByteArray
+    NotIntArray
+    NotLongArray
+    NonStringKey { partial: Option<Tag> }
+    MissingValue { key: str }
+    MissingCompound
+    MissingPaletteEntry { state: str }
+    InvalidBlockState
+    DuplicatePaletteKey { key: str }
+}
